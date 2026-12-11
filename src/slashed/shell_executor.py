@@ -16,7 +16,7 @@ import bashlex  # type: ignore[import-untyped]
 import bashlex.ast  # type: ignore[import-untyped]
 import bashlex.errors  # type: ignore[import-untyped]
 
-from slashed.base import CommandResult, split_args
+from slashed.base import CommandResult, bool_flags, split_args
 from slashed.exceptions import CommandError
 
 
@@ -150,7 +150,8 @@ class ShellExecutor:
         if command.raw_args:
             args, kwargs = list(raw_args), {}
         else:
-            parsed = split_args(raw_args, strict=False)
+            flags = bool_flags(command.get_callable())
+            parsed = split_args(raw_args, strict=False, flags=flags)
             args, kwargs = parsed.args, parsed.kwargs
 
         # Execute with stdin from context
