@@ -102,7 +102,7 @@ class CompletionContext[TCommandData]:
         self._args = parts[1:]
         self._current_word = self._document.get_word_before_cursor()
         self._arg_position = len(text[: self._document.cursor_position].split()) - 1
-        logger.info(
+        logger.debug(
             "Parsed command %s with args %s. Current word: %s (position %d)",
             self._command_name,
             self._args,
