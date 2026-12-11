@@ -485,6 +485,7 @@ class QueryCommand(SlashedCommand):
 
 # Register contexts and commands
 store = CommandStore()
+store.register_command(QueryCommand)
 store.register_context(DatabaseContext("mysql://localhost"))
 store.register_context(UIContext("light"))
 
@@ -576,7 +577,7 @@ Slashed provides a flexible routing system that allows organizing commands into 
 
 ```python
 from dataclasses import dataclass
-from slashed import CommandRouter, CommandStore, DefaultOutputWriter
+from slashed import Command, CommandContext, CommandRouter, CommandStore, DefaultOutputWriter
 
 
 # Define contexts for different subsystems
@@ -595,9 +596,15 @@ class DatabaseContext:
     timeout: int = 30
 
 
+async def query(ctx: CommandContext[DatabaseContext], sql: str):
+    """Run a database query."""
+    await ctx.print(f"Running {sql} on {ctx.get_data().connection}")
+
+
 # Create store and router
 store = CommandStore()
 await store.initialize()  # registers builtin commands like help
+store.register_command(Command(query))
 output = DefaultOutputWriter()
 db_context = DatabaseContext("mysql://localhost")
 router = CommandRouter[GlobalContext, DatabaseContext](
@@ -615,7 +622,7 @@ router.add_route(
 
 # Execute commands with proper routing
 await router.execute("help", output)  # Uses global context
-await router.execute("@db query 'SELECT 1'", output)  # Uses DB context
+await router.execute("@db query 'SELECT 1'", output)  # DB context: "Running SELECT 1 on ..."
 
 # Temporary context switching
 with router.temporary_context(db_context):
