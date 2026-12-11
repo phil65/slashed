@@ -58,6 +58,36 @@ async def test_help_flag_still_shows_help_for_other_commands():
     assert "Command: /plain" in out[0]
 
 
+@pytest.mark.parametrize("line", ["needs --help", "needs a --help", "needs --help a"])
+async def test_bare_help_flag_shows_help(line: str):
+    # `--help` without a value failed with "Missing value for argument: --help".
+    out: list[str] = []
+
+    async def needs(ctx: CommandContext[Any], path: str) -> None:
+        msg = "must not run"
+        raise AssertionError(msg)
+
+    store = CommandStore()
+    store.register_command(Command(needs, name="needs"))
+    ctx = store.create_context(None, output_writer=out.append)
+    await store.execute_command(line, ctx)
+    assert "Command: /needs" in out[0]
+
+
+async def test_help_flag_goes_to_raw_args_commands():
+    got: list[tuple[str, ...]] = []
+
+    async def raw(ctx: CommandContext[Any], *args: str) -> None:
+        got.append(args)
+
+    store = CommandStore()
+    cmd = Command(raw, name="raw")
+    cmd.raw_args = True
+    store.register_command(cmd)
+    await store.execute_command("raw tool --help", store.create_context(None))
+    assert got == [("tool", "--help")]
+
+
 async def test_command_error_emits_failure_event():
     async def failing(ctx: CommandContext[Any]) -> None:
         msg = "nope"

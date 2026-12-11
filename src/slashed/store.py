@@ -400,39 +400,14 @@ class CommandStore:
             if not command:
                 msg = f"Unknown command: {words[0]}"
                 raise CommandError(msg)  # noqa: TRY301
+            if not command.raw_args and "--help" in words[1:] and not _takes_help(command):
+                # Also a bare `--help` (it takes no value): show the help, don't run.
+                await ctx.print(_format_help(command))
+                return None
             if command.raw_args:
                 parsed = ParsedCommand(words[0], ParsedCommandArgs(args=words[1:], kwargs={}))
             else:
                 parsed = parse_command(command_str)
-
-            # Check for --help flag, but only handle it if command doesn't use it
-            if "help" in parsed.args.kwargs:
-                # The user's function, not the generic execute(ctx, args, kwargs) wrapper
-                sig = inspect.signature(
-                    command.get_callable(), annotation_format=annotationlib.Format.FORWARDREF
-                )
-                help_param = sig.parameters.get("help")
-
-                # Only show our help if command doesn't handle help parameter
-                if not help_param:
-                    sections = [
-                        f"Command: /{command.name}",
-                        f"Category: {command.category}",
-                        "",
-                        "Description:",
-                        command.description,
-                        "",
-                    ]
-                    if command.usage:
-                        sections.extend([
-                            "Usage:",
-                            f"/{command.name} {command.usage}",
-                            "",
-                        ])
-                    if command.help_text:
-                        sections.extend(["Help:", command.help_text])
-                    await ctx.print("\n".join(sections))
-                    return None
 
             msg = "Executing command: %s (args=%s, kwargs=%s)"
             logger.debug(msg, parsed.name, parsed.args.args, parsed.args.kwargs)
@@ -679,3 +654,29 @@ class CommandStore:
             return func
 
         return decorator
+
+
+def _takes_help(command: BaseCommand) -> bool:
+    """Whether the command's function has a `help` parameter (gets `--help` itself)."""
+    # The user's function, not the generic execute(ctx, args, kwargs) wrapper
+    sig = inspect.signature(
+        command.get_callable(), annotation_format=annotationlib.Format.FORWARDREF
+    )
+    return "help" in sig.parameters
+
+
+def _format_help(command: BaseCommand) -> str:
+    """The text `--help` prints for a command."""
+    sections = [
+        f"Command: /{command.name}",
+        f"Category: {command.category}",
+        "",
+        "Description:",
+        command.description,
+        "",
+    ]
+    if command.usage:
+        sections.extend(["Usage:", f"/{command.name} {command.usage}", ""])
+    if command.help_text:
+        sections.extend(["Help:", command.help_text])
+    return "\n".join(sections)
