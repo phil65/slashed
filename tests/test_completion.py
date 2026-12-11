@@ -100,6 +100,40 @@ async def test_keyword_completer(mock_document):
     assert {"test", "test2"} == {item.text for item in items}
 
 
+@pytest.mark.parametrize(
+    ("text", "position"),
+    [
+        ("/cmd", 0),
+        ("/cmd ", 0),
+        ("/cmd a", 0),
+        ("/cmd a ", 1),
+        ("/cmd a b", 1),
+        ("  /cmd a b", 1),
+    ],
+)
+def test_arg_position_is_the_argument_under_the_cursor(text: str, position: int):
+    from prompt_toolkit.document import Document
+
+    assert CompletionContext[Any](Document(text)).arg_position == position
+
+
+async def test_keyword_value_completion_while_typing_the_value():
+    # With the first character of a value typed, arg_position pointed past the flag and
+    # the value completions vanished.
+    from prompt_toolkit.document import Document
+
+    class Values(CompletionProvider):
+        async def get_completions(self, context: CompletionContext[Any]):
+            for value in ("test", "other"):
+                if value.startswith(context.current_word):
+                    yield CompletionItem(value)
+
+    completer = KeywordCompleter({"param1": "p"}, Values())
+    for text, expected in [("/cmd --param1 ", {"test", "other"}), ("/cmd --param1 t", {"test"})]:
+        context = CompletionContext[Any](Document(text))
+        assert {item.text async for item in completer.get_completions(context)} == expected
+
+
 if __name__ == "__main__":
     import pytest
 

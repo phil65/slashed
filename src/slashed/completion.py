@@ -101,7 +101,12 @@ class CompletionContext[TCommandData]:
         self._command_name = parts[0] if parts else None
         self._args = parts[1:]
         self._current_word = self._document.get_word_before_cursor()
-        self._arg_position = len(text[: self._document.cursor_position].split()) - 1
+        # Index (in `command_args`) of the argument under the cursor: a word being
+        # typed counts, after whitespace the next argument starts.
+        before = self._document.text[: self._document.cursor_position].lstrip()
+        words = before.split()
+        typing = bool(before) and not before[-1].isspace()
+        self._arg_position = max(len(words) - (2 if typing else 1), 0)
         logger.debug(
             "Parsed command %s with args %s. Current word: %s (position %d)",
             self._command_name,
