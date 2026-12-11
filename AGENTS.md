@@ -29,7 +29,8 @@ Python >= 3.14, package in `src/slashed/`.
 - `src/slashed/router.py`: `CommandRouter[TGlobal, TRoute]`, `@prefix` routing to per-route
   contexts with allowed-command sets and `temporary_context()`.
 - `src/slashed/shell_executor.py`: `ShellExecutor`, bashlex-based parsing of `&&`, `||`, `;`
-  and pipes across slash commands.
+  and pipes across slash commands. Redirections and assignments are ignored. Flag splitting
+  (`--name value`, `--name=value`, `-x value`) is `base.split_args`, shared with `parse_command`.
 - `src/slashed/completion.py`: `CompletionItem`, `CompletionContext`, `CompletionProvider`
   (ABC), `CommandCompleter`. `src/slashed/completers.py`: built-in providers (`PathCompleter`,
   `ChoiceCompleter`, `KeywordCompleter`, `MultiValueCompleter`, `EnvVarCompleter`,
@@ -77,8 +78,12 @@ uv run mknodes build                 # docs (README + auto-generated API pages)
 duty lint | lint_check | test | build | serve  # duties.py; duty is not a project dependency
 ```
 
-CI (`.github/workflows/build.yml`) runs ruff check, ruff format --check, `ty check` and pytest
-on Linux/macOS/Windows with Python 3.13 and 3.14 (3.14 is allowed to fail). Docs are built by
+CI (`.github/workflows/build.yml`) runs ruff check, ruff format --check and `ty check` in one
+lint job, and pytest (`-n auto`) on Linux/macOS/Windows with Python 3.14 and 3.15; 3.16
+(pre-release) and free-threaded 3.14t are allowed to fail. Branch pushes run a reduced matrix,
+tags and pull requests the full one. `FORCE_COLOR=1` is set: assertions on CLI/help text must
+strip ANSI codes. The pre-commit hooks run ruff/ty, the tests run in the pre-push hook
+(`prek install` sets both up). Docs are built by
 `.github/workflows/documentation.yml` on pushes to main.
 
 ## Conventions
@@ -105,4 +110,7 @@ on Linux/macOS/Windows with Python 3.13 and 3.14 (3.14 is allowed to fail). Docs
 - `help`/`exit` are only available after `await store.initialize()` (or
   `register_builtin_commands()`).
 - System commands execute arbitrary processes; disabled unless `enable_system_commands=True`.
-- `uv.lock` is gitignored.
+- `uv.lock` is gitignored; `mknodes.lock` (pinned docs inputs, written by `mknodes build`) is
+  tracked.
+- Import cost: `__lazy_modules__` (PEP 810, effective on 3.15) keeps `slashed.shell_executor`
+  (bashlex) and `upath` out of `import slashed`; don't use them at import time in those modules.

@@ -43,7 +43,7 @@ A Python library for implementing slash commands with rich autocompletion suppor
   - Environment variables
 - Extensible completion provider system
 - Shell-style chaining of commands (`&&`, `||`, `;`, pipes)
-- Modern Python features (requires Python 3.13+)
+- Modern Python features (requires Python 3.14+)
 - UI framework integration:
   - Textual support
   - prompt_toolkit support
@@ -222,6 +222,19 @@ Use the **SlashedCommand style** when:
 - Need to override command behavior methods
 - Prefer declarative class-based definitions
 - Building a larger command hierarchy
+
+### Arguments
+
+Words are split like a shell does (quotes group words). Positional words fill the
+parameters in order; flags set a parameter by name (keyword-only parameters need them):
+
+- `--port 9000` or `--port=9000`
+- `--dry-run true` sets a `dry_run` parameter (dashes in a flag name map to underscores)
+- `-p 9000` with a shorthand: `port: Annotated[int, Short("p")] = 8080`
+
+Values are converted to the annotated `int`, `float` or `bool` (`true`, `1`, `yes`, `on`
+are true). `/cmd --help` shows the command's help unless the command has a `help`
+parameter itself.
 
 ### Alternative Registration Methods
 
