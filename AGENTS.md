@@ -30,7 +30,8 @@ Python >= 3.14, package in `src/slashed/`.
   contexts with allowed-command sets and `temporary_context()`.
 - `src/slashed/shell_executor.py`: `ShellExecutor`, bashlex-based parsing of `&&`, `||`, `;`
   and pipes across slash commands. Redirections and assignments are ignored. Flag splitting
-  (`--name value`, `--name=value`, `-x value`) is `base.split_args`, shared with `parse_command`.
+  (`--name value`, `--name=value`, `-x value`, valueless `bool` flags from `base.bool_flags`)
+  is `base.split_args`, shared with `parse_command`.
 - `src/slashed/completion.py`: `CompletionItem`, `CompletionContext`, `CompletionProvider`
   (ABC), `CommandCompleter`. `src/slashed/completers.py`: built-in providers (`PathCompleter`,
   `ChoiceCompleter`, `KeywordCompleter`, `MultiValueCompleter`, `EnvVarCompleter`,

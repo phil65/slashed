@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 import annotationlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 import inspect
 import shlex
@@ -385,6 +385,43 @@ def extract_usage_params(func: Callable[..., Any], *, skip_first: bool = False) 
     return usage_params
 
 
+_TRUE_WORDS = frozenset({"true", "1", "yes", "on"})
+_FALSE_WORDS = frozenset({"false", "0", "no", "off"})
+
+
+def _is_bool_hint(hint: Any) -> bool:
+    """Whether a type hint is `bool` (also `Annotated[bool, ...]`, `bool | None`)."""
+    if get_origin(hint) is Annotated:
+        hint = get_args(hint)[0]
+    if hint is bool or hint == "bool":
+        return True
+    if get_origin(hint) is not None:
+        return [t for t in get_args(hint) if t is not type(None)] == [bool]
+    return False
+
+
+def bool_flags(func: Callable[..., Any]) -> frozenset[str]:
+    """Return the flag names of a function's `bool` parameters (without the dashes).
+
+    For a parameter `dry_run: bool` that's `dry_run` and `dry-run`, plus its
+    `Short` character. `split_args` lets these flags stand alone (`--dry-run`) and
+    accepts `--no-dry-run`.
+    """
+    hints = _get_resolved_hints(func)
+    names = {name for name, hint in hints.items() if name != "return" and _is_bool_hint(hint)}
+    flags = {key for name in names for key in (name, name.replace("_", "-"))}
+    flags.update(char for char, name in _get_shorthand_map(func).items() if name in names)
+    return frozenset(flags)
+
+
+def _to_bool(value: str) -> bool:
+    """Convert a boolean word (`true`, `no`, ...); ValueError for anything else."""
+    if (word := value.lower()) in _TRUE_WORDS or word in _FALSE_WORDS:
+        return word in _TRUE_WORDS
+    msg = f"expected one of {', '.join(sorted(_TRUE_WORDS | _FALSE_WORDS))}"
+    raise ValueError(msg)
+
+
 def _coerce_value(value: str, annotation: Any, param_name: str) -> Any:
     """Coerce a string value to its annotated type.
 
@@ -427,7 +464,7 @@ def _coerce_value(value: str, annotation: Any, param_name: str) -> Any:
         if annotation is float or annotation == "float":
             return float(value)
         if annotation is bool or annotation == "bool":
-            return value.lower() in ("true", "1", "yes", "on")
+            return _to_bool(value)
         # For str, Literal types, or other complex types, return as-is
     except (ValueError, TypeError) as e:
         ann_name = (
@@ -710,11 +747,12 @@ def _is_context_param(param_name: str, func: Callable[..., Any] | None = None) -
     return param_name in ("ctx", "context")
 
 
-def parse_command(cmd_str: str) -> ParsedCommand:
+def parse_command(cmd_str: str, *, flags: Collection[str] = ()) -> ParsedCommand:
     """Parse command string into name and arguments.
 
     Args:
         cmd_str: Command string without leading slash
+        flags: Names of boolean flags, which need no value (see `bool_flags`)
 
     Returns:
         Parsed command with name and arguments
@@ -727,7 +765,7 @@ def parse_command(cmd_str: str) -> ParsedCommand:
         msg = "Empty command"
         raise CommandError(msg)
 
-    return ParsedCommand(name=parts[0], args=split_args(parts[1:]))
+    return ParsedCommand(name=parts[0], args=split_args(parts[1:], flags=flags))
 
 
 def split_words(text: str) -> list[str]:
@@ -755,16 +793,24 @@ def split_words(text: str) -> list[str]:
         raise CommandError(msg) from error
 
 
-def split_args(words: list[str], *, strict: bool = True) -> ParsedCommandArgs:
+def split_args(
+    words: list[str],
+    *,
+    strict: bool = True,
+    flags: Collection[str] = (),
+) -> ParsedCommandArgs:
     """Split command words into positional arguments and ``--flag value`` pairs.
 
     Long flags take their value from the next word or after ``=`` (``--count=3``),
-    short flags (``-x``) from the next word.
+    short flags (``-x``) from the next word. Boolean flags (``flags``) take the next
+    word only if it is a boolean word (``true``, ``no``, ...): ``--force`` alone
+    means ``true``, ``--no-force`` means ``false``.
 
     Args:
         words: The words after the command name
         strict: Raise for a flag without a value; otherwise keep it as a positional
             argument
+        flags: Names of boolean flags (without dashes, see `bool_flags`)
 
     Raises:
         CommandError: If ``strict`` and a flag has no value
@@ -782,8 +828,19 @@ def split_args(words: list[str], *, strict: bool = True) -> ParsedCommandArgs:
             i += 1
         elif is_long or (part.startswith("-") and len(part) == 2 and part[1].isalpha()):  # noqa: PLR2004
             # --name value / -x value (short flags are stored with their single char key)
-            if i + 1 < len(words):
-                kwargs[part[2:] if is_long else part[1:]] = words[i + 1]
+            key = part[2:] if is_long else part[1:]
+            negated = key[3:] if is_long and key[:3] in {"no-", "no_"} else None
+            if key in flags:
+                # --force / --force false
+                after = words[i + 1].lower() if i + 1 < len(words) else None
+                takes_next = after in _TRUE_WORDS or after in _FALSE_WORDS
+                kwargs[key] = words[i + 1] if takes_next else "true"
+                i += 2 if takes_next else 1
+            elif negated is not None and negated in flags:
+                kwargs[negated] = "false"
+                i += 1
+            elif i + 1 < len(words):
+                kwargs[key] = words[i + 1]
                 i += 2
             elif strict:
                 msg = f"Missing value for argument: {part}"
