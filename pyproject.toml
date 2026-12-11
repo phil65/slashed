@@ -42,8 +42,8 @@ classifiers = [
 dependencies = [
   "bashlex>=0.18",
   # Only add below (Copier)
-  "psygnal>=0.11.1",
-  "universal-pathlib>=0.3.4",
+  "psygnal>=0.17.0",
+  "universal-pathlib>=0.3.11",
 ]
 
 [project.urls]
@@ -54,23 +54,23 @@ Issues = "https://github.com/phil65/slashed/issues"
 Source = "https://github.com/phil65/slashed"
 
 [project.optional-dependencies]
-prompt-toolkit = ["prompt-toolkit>=3.0.48"]
-system_commands = ["psutil>=6.1.1"]
-textual = ["prompt-toolkit>=3.0.48", "rich>=13.9.4", "textual>=1.0.0"]
+prompt-toolkit = ["prompt-toolkit>=3.0.53"]
+system_commands = ["psutil>=7.2.2"]
+textual = ["prompt-toolkit>=3.0.53", "rich>=15.0.0", "textual>=8.2.8"]
 
 [dependency-groups]
 dev = [
   "deptry",
   "devtools",
-  "prompt-toolkit>=3.0.48",
+  "prompt-toolkit>=3.0.53",
   "pyreadline3",
   "pytest",
   # Only add below (Copier)
-  "pytest-asyncio>=0.25.0",
+  "pytest-asyncio>=1.5.0",
   "pytest-cov",
   "pytest-xdist",  # CI runs the tests in parallel (-n auto)
-  "rich>=13.9.4",
-  "textual>=1.0.0",
+  "rich>=15.0.0",
+  "textual>=8.2.8",
 ]
 benchmark = ["pyinstrument"]
 docs = [
