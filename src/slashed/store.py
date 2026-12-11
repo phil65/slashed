@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from prompt_toolkit.document import Document
-    from psygnal.containers._evented_dict import DictEvents
+    from psygnal.containers import DictEvents
     from upath.types import JoinablePathLike
 
     from slashed.base import CommandResult, OutputWriter
