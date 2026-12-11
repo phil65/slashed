@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 import annotationlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 import inspect
 import shlex
@@ -555,6 +555,9 @@ def parse_args(
         parameters_for_matching = parameters
         call_args = []
 
+    # `--dry-run` names the parameter `dry_run`
+    kwargs = _underscore_kwargs(kwargs, parameters_for_matching)
+
     # Check for variadic parameters (*args, **kwargs)
     has_var_positional = any(
         p.kind == inspect.Parameter.VAR_POSITIONAL for p in parameters_for_matching.values()
@@ -662,6 +665,27 @@ def parse_args(
     return call_args, coerced_kwargs
 
 
+def _underscore_kwargs(
+    kwargs: dict[str, str],
+    parameters: Mapping[str, inspect.Parameter],
+) -> dict[str, str]:
+    """Map dashed keys (``dry-run``) to the parameter they name (``dry_run``).
+
+    Raises:
+        CommandError: If both spellings are given
+    """
+    result: dict[str, str] = {}
+    for key, value in kwargs.items():
+        name = key.replace("-", "_")
+        if key not in parameters and name != key and name in parameters:
+            if name in kwargs:
+                msg = f"Argument '{name}' provided both as '--{key}' and '--{name}'"
+                raise CommandError(msg)
+            key = name
+        result[key] = value
+    return result
+
+
 def _is_context_param(param_name: str, func: Callable[..., Any] | None = None) -> bool:
     """Determine if a parameter is likely a context parameter.
 
@@ -669,7 +693,8 @@ def _is_context_param(param_name: str, func: Callable[..., Any] | None = None) -
     """
     if func is not None:
         try:
-            if param_name in (hints := get_type_hints(func)):
+            # FORWARDREF: a TYPE_CHECKING-only name in another annotation must not hide it
+            if param_name in (hints := _get_resolved_hints(func)):
                 hint = hints[param_name]
                 # Check if type is CommandContext or a subclass/generic of it
                 origin = getattr(hint, "__origin__", hint)
@@ -707,34 +732,49 @@ def parse_command(cmd_str: str) -> ParsedCommand:
         msg = "Empty command"
         raise CommandError(msg)
 
-    name = parts[0]
-    args = []
-    kwargs = {}
+    return ParsedCommand(name=parts[0], args=split_args(parts[1:]))
 
-    i = 1
-    while i < len(parts):
-        part = parts[i]
-        if part.startswith("--"):
-            # Long-form argument: --name value
-            if i + 1 < len(parts):
-                kwargs[part[2:]] = parts[i + 1]
+
+def split_args(words: list[str], *, strict: bool = True) -> ParsedCommandArgs:
+    """Split command words into positional arguments and ``--flag value`` pairs.
+
+    Long flags take their value from the next word or after ``=`` (``--count=3``),
+    short flags (``-x``) from the next word.
+
+    Args:
+        words: The words after the command name
+        strict: Raise for a flag without a value; otherwise keep it as a positional
+            argument
+
+    Raises:
+        CommandError: If ``strict`` and a flag has no value
+    """
+    args: list[str] = []
+    kwargs: dict[str, str] = {}
+    i = 0
+    while i < len(words):
+        part = words[i]
+        is_long = part.startswith("--")
+        if is_long and "=" in part:
+            # Long-form argument with inline value: --name=value
+            key, _, value = part[2:].partition("=")
+            kwargs[key] = value
+            i += 1
+        elif is_long or (part.startswith("-") and len(part) == 2 and part[1].isalpha()):  # noqa: PLR2004
+            # --name value / -x value (short flags are stored with their single char key)
+            if i + 1 < len(words):
+                kwargs[part[2:] if is_long else part[1:]] = words[i + 1]
                 i += 2
-            else:
+            elif strict:
                 msg = f"Missing value for argument: {part}"
                 raise CommandError(msg)
-        elif part.startswith("-") and len(part) == 2 and part[1].isalpha():  # noqa: PLR2004
-            # Short-form argument: -x value
-            if i + 1 < len(parts):
-                kwargs[part[1:]] = parts[i + 1]  # Store with single char key
-                i += 2
             else:
-                msg = f"Missing value for argument: {part}"
-                raise CommandError(msg)
+                args.append(part)
+                i += 1
         else:
             args.append(part)
             i += 1
-    args_obj = ParsedCommandArgs(args=args, kwargs=kwargs)
-    return ParsedCommand(name=name, args=args_obj)
+    return ParsedCommandArgs(args=args, kwargs=kwargs)
 
 
 if __name__ == "__main__":

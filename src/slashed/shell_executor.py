@@ -16,7 +16,7 @@ import bashlex  # type: ignore[import-untyped]
 import bashlex.ast  # type: ignore[import-untyped]
 import bashlex.errors  # type: ignore[import-untyped]
 
-from slashed.base import CommandResult
+from slashed.base import CommandResult, split_args
 from slashed.exceptions import CommandError
 
 
@@ -145,31 +145,13 @@ class ShellExecutor:
         if not command:
             stderr = f"Unknown command: {cmd_name}"
             return CommandResult(stderr=stderr, exit_code=127)  # std "command not found" exit code
-        # Parse arguments into positional args and kwargs
         # bashlex already did the shell parsing, now we just need to
         # separate --flag value pairs from positional arguments
-        args: list[str] = []
-        kwargs: dict[str, str] = {}
-        i = 0
         if command.raw_args:
-            args, raw_args = list(raw_args), []
-        while i < len(raw_args):
-            arg = raw_args[i]
-            if arg.startswith("--") and i + 1 < len(raw_args):
-                # Long flag: --name value
-                kwargs[arg[2:]] = raw_args[i + 1]
-                i += 2
-            elif arg.startswith("-") and len(arg) == 2 and arg[1].isalpha():  # noqa: PLR2004
-                # Short flag: -x value
-                if i + 1 < len(raw_args):
-                    kwargs[arg[1:]] = raw_args[i + 1]
-                    i += 2
-                else:
-                    args.append(arg)
-                    i += 1
-            else:
-                args.append(arg)
-                i += 1
+            args, kwargs = list(raw_args), {}
+        else:
+            parsed = split_args(raw_args, strict=False)
+            args, kwargs = parsed.args, parsed.kwargs
 
         # Execute with stdin from context
         try:
@@ -202,21 +184,17 @@ class ShellExecutor:
         # Execute pipeline, threading stdout through stdin
         current_stdin = ctx.stdin
         result = CommandResult()
-        for i, cmd in enumerate(commands):
-            # Create context with current stdin
+        stderr: list[str] = []
+        for cmd in commands:
             pipe_ctx = replace(ctx, stdin=current_stdin)
-            # Execute command
             result = await self._execute_command(cmd, pipe_ctx)
-            # If not the last command, use stdout as next stdin
-            if i < len(commands) - 1:
-                current_stdin = result.stdout
-                # Clear stdout for intermediate commands (only last command's stdout matters)
-                # But we keep stderr accumulated
-            else:
-                # Last command - its stdout is the pipeline's stdout
-                pass
-
-        return result
+            # Each stdout feeds the next stdin; the last one is the pipeline's stdout
+            current_stdin = result.stdout
+            # stderr is not piped: every stage's errors reach the caller
+            if result.stderr:
+                stderr.append(result.stderr)
+        # Exit code of the last command, as in a shell without `pipefail`
+        return replace(result, stderr="".join(stderr))
 
     async def _execute_list(
         self,

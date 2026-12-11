@@ -133,18 +133,24 @@ class CommandStore:
             return
 
         self._command_history.append(command)
-        if self._history_path:
-            # One JSON string per line: appending is O(1) and keeps multi-line entries.
-            line = json.dumps(command) + "\n"
-            if self._history_needs_newline:
-                line = "\n" + line
+        if not self._history_path:
+            return
+        # One JSON string per line: appending is O(1) and keeps multi-line entries.
+        line = json.dumps(command) + "\n"
+        if self._history_needs_newline:
+            line = "\n" + line
+        try:
             try:
                 with self._history_path.open("a", encoding="utf-8") as f:
                     f.write(line)
             except NotImplementedError, ValueError:  # filesystems without append mode
                 lines = "".join(json.dumps(i) + "\n" for i in self._command_history)
                 self._history_path.write_text(lines, encoding="utf-8")
-            self._history_needs_newline = False
+        except Exception:
+            # The history file is a convenience: failing to write it must not fail the command
+            logger.exception("Failed to write command history")
+            return
+        self._history_needs_newline = False
 
     def get_history(self, limit: int | None = None, newest_first: bool = True) -> list[str]:
         """Get command history."""

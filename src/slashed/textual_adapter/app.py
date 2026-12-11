@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+_INPUT_ID_ATTR = "__slashed_command_input__"
+
 
 class TextualOutputWriter(OutputWriter):
     """Output writer that routes messages to bound widgets.
@@ -114,8 +116,18 @@ class SlashedApp[TContext, TResult](App[TResult]):
         ```
     """
 
-    # Class-level storage for command input handlers
+    # Class-level storage for command input handlers: class name -> input id -> method name
     _command_handlers: ClassVar[dict[str, dict[str, str]]] = {}
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Collect the methods marked with `command_input`, inherited ones included."""
+        super().__init_subclass__(**kwargs)
+        handlers: dict[str, str] = {}
+        for klass in reversed(cls.__mro__):
+            for attr_name, attr in vars(klass).items():
+                if (input_id := getattr(attr, _INPUT_ID_ATTR, None)) is not None:
+                    handlers[input_id] = attr_name
+        cls._command_handlers[cls.__name__] = handlers
 
     def __init__(
         self,
@@ -183,10 +195,9 @@ class SlashedApp[TContext, TResult](App[TResult]):
         def decorator(
             method: Callable[[Any, str], Awaitable[None]],
         ) -> Callable[[Any, str], Awaitable[None]]:
-            # Store the handler method name for this class and input
-            cls._command_handlers.setdefault(cls.__name__, {})[input_id] = getattr(
-                method, "__name__", "unknown"
-            )
+            # Only mark the method: inside a class body `cls` is the base class the
+            # decorator is reached through, the subclass collects it in __init_subclass__.
+            setattr(method, _INPUT_ID_ATTR, input_id)
             return method
 
         return decorator
