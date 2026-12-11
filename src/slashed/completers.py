@@ -1,5 +1,8 @@
 """Common completion providers."""
 
+# PEP 810 (effective on 3.15+): upath pulls in fsspec (~40 ms) and is only used at runtime.
+__lazy_modules__ = frozenset({"upath"})
+
 from collections.abc import Awaitable, Iterable
 from copy import copy
 import inspect

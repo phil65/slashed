@@ -5,6 +5,10 @@ Slash commands and autocompletions.
 
 from importlib.metadata import version
 
+# PEP 810 (effective on 3.15+): the shell executor pulls in bashlex (~80 ms), and is only
+# needed when ShellExecutor is used.
+__lazy_modules__ = frozenset({"slashed.shell_executor"})
+
 __version__ = version("slashed")
 __title__ = "Slashed"
 

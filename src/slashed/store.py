@@ -1,5 +1,8 @@
 """Command store implementation."""
 
+# PEP 810 (effective on 3.15+): upath pulls in fsspec (~40 ms) and is only used at runtime.
+__lazy_modules__ = frozenset({"upath"})
+
 import annotationlib
 from importlib import import_module
 import inspect
