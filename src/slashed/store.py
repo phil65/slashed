@@ -7,7 +7,6 @@ import annotationlib
 from importlib import import_module
 import inspect
 import json
-import shlex
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from psygnal import Signal
@@ -22,6 +21,7 @@ from slashed.base import (
     ParsedCommand,
     ParsedCommandArgs,
     parse_command,
+    split_words,
 )
 from slashed.builtin import get_system_commands
 from slashed.completion import CompletionContext
@@ -390,11 +390,7 @@ class CommandStore:
         """
         self.add_to_history(command_str)
         try:
-            try:
-                words = shlex.split(command_str)
-            except ValueError as e:
-                msg = f"Invalid command syntax: {e}"
-                raise CommandError(msg) from e
+            words = split_words(command_str)
             if not words:
                 msg = "Empty command"
                 raise CommandError(msg)  # noqa: TRY301

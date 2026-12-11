@@ -722,17 +722,37 @@ def parse_command(cmd_str: str) -> ParsedCommand:
     Raises:
         CommandError: If command syntax is invalid
     """
-    try:
-        parts = shlex.split(cmd_str)
-    except ValueError as e:
-        msg = f"Invalid command syntax: {e}"
-        raise CommandError(msg) from e
-
+    parts = split_words(cmd_str)
     if not parts:
         msg = "Empty command"
         raise CommandError(msg)
 
     return ParsedCommand(name=parts[0], args=split_args(parts[1:]))
+
+
+def split_words(text: str) -> list[str]:
+    """Split a command line into words like a POSIX shell (quotes group words).
+
+    A line with an unmatched single quote is split again with single quotes taken
+    literally, so natural-language arguments work: `note don't forget` gives
+    `["note", "don't", "forget"]`. Double quotes still group words then.
+
+    Raises:
+        CommandError: If the line can't be split (e.g. an unclosed double quote)
+    """
+    try:
+        return shlex.split(text)
+    except ValueError as e:
+        error = e
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.quotes = '"'
+    try:
+        return list(lexer)
+    except ValueError:
+        msg = f"Invalid command syntax: {error}"
+        raise CommandError(msg) from error
 
 
 def split_args(words: list[str], *, strict: bool = True) -> ParsedCommandArgs:

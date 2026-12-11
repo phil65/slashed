@@ -250,3 +250,29 @@ async def test_command_from_raw_sync(store: CommandStore, context: CommandContex
 
     result = await store.execute_command("raw-sync a b --x 1", context)
     assert result == "Got 2 args and 1 kwargs"
+
+
+@pytest.mark.parametrize(
+    ("line", "args"),
+    [
+        ("note don't forget", ["don't", "forget"]),
+        ("note what's up?", ["what's", "up?"]),
+        ("note the dogs' bowl", ["the", "dogs'", "bowl"]),
+        ("note \"it's quoted\" isn't it", ["it's quoted", "isn't", "it"]),
+        ("note 'single quoted' text", ["single quoted", "text"]),
+    ],
+)
+def test_parse_command_apostrophes_in_text(line: str, args: list[str]):
+    # Natural-language arguments with an apostrophe failed: "No closing quotation".
+    assert parse_command(line).args.args == args
+
+
+async def test_execute_command_with_apostrophe(store: CommandStore, context: CommandContext):
+    got: list[tuple[str, ...]] = []
+
+    async def note(ctx: CommandContext, *words: str) -> None:
+        got.append(words)
+
+    store.register_command(Command(note, name="note"))
+    await store.execute_command("note don't forget", context)
+    assert got == [("don't", "forget")]
