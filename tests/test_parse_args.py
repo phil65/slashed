@@ -5,7 +5,7 @@ from typing import Annotated
 import pytest
 
 from slashed.annotations import Short
-from slashed.base import CommandContext, parse_args, parse_command
+from slashed.base import Command, CommandContext, bool_flags, parse_args, parse_command
 from slashed.exceptions import CommandError
 from slashed.store import CommandStore
 
@@ -413,3 +413,90 @@ class TestParseCommandShorthand:
         parsed = parse_command("cmd -abc")
         assert parsed.args.args == ["-abc"]
         assert parsed.args.kwargs == {}
+
+
+def _bool_flags_func(
+    ctx: CommandContext,
+    path: str,
+    *,
+    dry_run: bool = False,
+    wait: bool | None = True,
+    verbose: Annotated[bool, Short("v")] = False,
+    count: int = 1,
+) -> None:
+    pass
+
+
+class TestBoolFlags:
+    """Boolean parameters as flags without a value (`--force`, `--no-wait`)."""
+
+    def test_bool_flags_of_a_function(self):
+        assert bool_flags(_bool_flags_func) == {
+            "dry_run",
+            "dry-run",
+            "wait",
+            "verbose",
+            "v",
+        }
+
+    @pytest.mark.parametrize(
+        ("line", "args", "kwargs"),
+        [
+            ("cmd p --dry-run", ["p"], {"dry-run": "true"}),
+            ("cmd --dry-run p", ["p"], {"dry-run": "true"}),
+            ("cmd --dry-run false p", ["p"], {"dry-run": "false"}),
+            ("cmd --dry-run=no p", ["p"], {"dry-run": "no"}),
+            ("cmd p --no-wait", ["p"], {"wait": "false"}),
+            ("cmd p --no_wait", ["p"], {"wait": "false"}),
+            ("cmd -v p", ["p"], {"v": "true"}),
+            ("cmd p --count 3", ["p"], {"count": "3"}),
+        ],
+    )
+    def test_split(self, line: str, args: list[str], kwargs: dict[str, str]):
+        parsed = parse_command(line, flags=bool_flags(_bool_flags_func))
+        assert parsed.args.args == args
+        assert parsed.args.kwargs == kwargs
+
+    def test_other_flags_still_need_a_value(self):
+        with pytest.raises(CommandError, match="Missing value for argument: --count"):
+            parse_command("cmd p --count", flags=bool_flags(_bool_flags_func))
+
+    def test_no_prefix_of_other_flags_is_kept(self):
+        parsed = parse_command("cmd --no-cache 1", flags=bool_flags(_bool_flags_func))
+        assert parsed.args.kwargs == {"no-cache": "1"}
+
+    async def test_execute(self, store: CommandStore, context: CommandContext):
+        got: list[tuple[str, bool, bool | None, bool]] = []
+
+        async def run(
+            ctx: CommandContext,
+            path: str,
+            *,
+            dry_run: bool = False,
+            wait: bool | None = True,
+            verbose: Annotated[bool, Short("v")] = False,
+        ) -> None:
+            got.append((path, dry_run, wait, verbose))
+
+        store.register_command(Command(run, name="run"))
+        await store.execute_command("run p --dry-run --no-wait -v", context)
+        await store.execute_command("run --dry-run p", context)
+        assert got == [("p", True, False, True), ("p", True, True, False)]
+
+    async def test_shell_executor(self, store: CommandStore, context: CommandContext):
+        got: list[bool] = []
+
+        async def run(ctx: CommandContext, *, force: bool = False) -> None:
+            got.append(force)
+
+        store.register_command(Command(run, name="run"))
+        result = await store.execute_shell("run --force && run --no-force", context)
+        assert result.exit_code == 0
+        assert got == [True, False]
+
+    def test_invalid_bool_value_is_an_error(self, context: CommandContext):
+        def func(flag: bool):
+            pass
+
+        with pytest.raises(CommandError, match="Cannot convert 'maybe' to bool"):
+            parse_args(func, context, ["maybe"], {})

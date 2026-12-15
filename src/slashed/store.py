@@ -20,6 +20,7 @@ from slashed.base import (
     ExecuteFunc,
     ParsedCommand,
     ParsedCommandArgs,
+    bool_flags,
     parse_command,
     split_words,
 )
@@ -407,7 +408,7 @@ class CommandStore:
             if command.raw_args:
                 parsed = ParsedCommand(words[0], ParsedCommandArgs(args=words[1:], kwargs={}))
             else:
-                parsed = parse_command(command_str)
+                parsed = parse_command(command_str, flags=bool_flags(command.get_callable()))
 
             msg = "Executing command: %s (args=%s, kwargs=%s)"
             logger.debug(msg, parsed.name, parsed.args.args, parsed.args.kwargs)

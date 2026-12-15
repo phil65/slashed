@@ -229,12 +229,14 @@ Words are split like a shell does (quotes group words). Positional words fill th
 parameters in order; flags set a parameter by name (keyword-only parameters need them):
 
 - `--port 9000` or `--port=9000`
-- `--dry-run true` sets a `dry_run` parameter (dashes in a flag name map to underscores)
+- `--dry-run` sets a `dry_run: bool` parameter to true (dashes in a flag name map to
+  underscores); `--no-dry-run` sets it to false. A `bool` flag takes the next word only
+  if it is a boolean word: `--dry-run false`.
 - `-p 9000` with a shorthand: `port: Annotated[int, Short("p")] = 8080`
 
 Values are converted to the annotated `int`, `float` or `bool` (`true`, `1`, `yes`, `on`
-are true). `/cmd --help` shows the command's help unless the command has a `help`
-parameter itself.
+are true, `false`, `0`, `no`, `off` false, anything else is an error). `/cmd --help`
+shows the command's help unless the command has a `help` parameter itself.
 
 ### Alternative Registration Methods
 
