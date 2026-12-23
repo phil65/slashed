@@ -90,7 +90,7 @@ class ShellExecutor:
         Returns:
             Result of execution
         """
-        match node.kind:  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]
+        match node.kind:  # ty: ignore[missing-attribute]
             case "command":
                 return await self._execute_command(node, ctx)
             case "pipeline":
@@ -105,7 +105,7 @@ class ShellExecutor:
                 )
             case _:
                 return CommandResult(
-                    stderr=f"Unknown node kind: {node.kind}",  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]
+                    stderr=f"Unknown node kind: {node.kind}",  # ty: ignore[missing-attribute]
                     exit_code=1,
                 )
 
@@ -125,13 +125,13 @@ class ShellExecutor:
         """
         # Extract words from the command (skip redirections, assignments for now)
         words: list[str] = []
-        for part in node.parts:  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]
-            if part.kind == "word":  # pyright: ignore[reportAttributeAccessIssue]
-                words.append(part.word)  # pyright: ignore[reportAttributeAccessIssue]
+        for part in node.parts:  # ty: ignore[missing-attribute]
+            if part.kind == "word":
+                words.append(part.word)
             elif part.kind == "redirect":
                 # TODO: Handle redirections
                 pass
-            elif part.kind == "assignment":  # pyright: ignore[reportAttributeAccessIssue]
+            elif part.kind == "assignment":
                 # TODO: Handle assignments
                 pass
 
@@ -178,7 +178,7 @@ class ShellExecutor:
             Result of the last command in pipeline
         """
         # Extract commands from pipeline (skip pipe operators)
-        commands = [p for p in node.parts if p.kind == "command"]  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]
+        commands = [p for p in node.parts if p.kind == "command"]  # ty: ignore[missing-attribute]
         if not commands:
             return CommandResult()
 
@@ -219,9 +219,9 @@ class ShellExecutor:
         result = CommandResult()
         pending_operator: str | None = None
 
-        for part in node.parts:  # pyright: ignore[reportAttributeAccessIssue]  # ty: ignore[missing-attribute]
-            if part.kind == "operator":  # pyright: ignore[reportAttributeAccessIssue]
-                pending_operator = part.op  # pyright: ignore[reportAttributeAccessIssue]
+        for part in node.parts:  # ty: ignore[missing-attribute]
+            if part.kind == "operator":
+                pending_operator = part.op
             elif part.kind in ("command", "pipeline"):
                 # Check if we should execute based on previous result and operator
                 should_execute = True
@@ -235,7 +235,7 @@ class ShellExecutor:
                 # For ";" or None, always execute
 
                 if should_execute:
-                    if part.kind == "command":  # pyright: ignore[reportAttributeAccessIssue]
+                    if part.kind == "command":
                         result = await self._execute_command(part, ctx)
                     else:
                         result = await self._execute_pipeline(part, ctx)

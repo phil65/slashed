@@ -123,7 +123,7 @@ class PathCompleter(CompletionProvider):
                 # Get relative path if using base_path
                 if self.base_path:
                     try:
-                        display = str(entry.relative_to(self.base_path))  # pyright: ignore[reportArgumentType]
+                        display = str(entry.relative_to(self.base_path))
                     except ValueError:
                         display = str(entry)
                 else:
