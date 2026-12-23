@@ -42,7 +42,6 @@ classifiers = [
 dependencies = [
   "bashlex>=0.18",
   # Only add below (Copier)
-  "psygnal>=0.17.0",
   "universal-pathlib>=0.3.11",
 ]
 

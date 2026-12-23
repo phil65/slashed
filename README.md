@@ -363,7 +363,7 @@ await store.execute_command("admin restart", ctx)
 
 ## Signal-Based Event System
 
-Slashed uses Psygnal to provide a robust event system for monitoring command execution and output. This makes it easy to track command usage, handle errors, and integrate with UIs.
+A `CommandStore` has signals for command execution, output and changes to its commands. This makes it easy to track command usage, handle errors, and integrate with UIs.
 
 ```python
 from slashed import CommandStore
@@ -398,8 +398,12 @@ def on_command_added(name: str, command):
 
 - `command_executed`: Emitted after command execution (success/failure)
 - `output`: Emitted for all command output
-- `command_events`: psygnal `EventedDict` signals for command registry changes
-  (`adding`, `added`, `removed`, `changed`, ...)
+- `command_events`: Changes to the registered commands: `added(name, command)`,
+  `removed(name, command)` and `changed(name, old_command, new_command)`
+
+Callbacks are plain (not async) functions, called in the order they were connected with all
+arguments of the signal. `signal.disconnect(callback)` removes one; until then the store keeps
+it alive.
 
 The signal system provides a clean way to handle events without tight coupling, making it ideal for UI integration and logging.
 

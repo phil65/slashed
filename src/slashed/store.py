@@ -9,8 +9,6 @@ import inspect
 import json
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from psygnal import Signal
-from psygnal.containers import EventedDict
 from upath import UPath
 
 from slashed.base import (
@@ -31,13 +29,13 @@ from slashed.events import CommandExecutedEvent
 from slashed.exceptions import CommandError
 from slashed.log import get_logger
 from slashed.output import CallbackOutputWriter, DefaultOutputWriter
+from slashed.signals import CommandEvents, Signal
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from prompt_toolkit.document import Document
-    from psygnal.containers import DictEvents
     from upath.types import JoinablePathLike
 
     from slashed.base import CommandResult, OutputWriter
@@ -66,9 +64,6 @@ def _decode_history_line(line: str) -> str:
 class CommandStore:
     """Central store for command management and history."""
 
-    command_executed = Signal(CommandExecutedEvent)
-    output = Signal(str)
-
     def __init__(
         self,
         history_file: JoinablePathLike | None = None,
@@ -86,7 +81,13 @@ class CommandStore:
             enable_system_commands: Whether to enable system execution commands.
                                   Disabled by default for security.
         """
-        self._commands = EventedDict[str, BaseCommand]()
+        self.command_executed = Signal[CommandExecutedEvent[Any]]()
+        """Emitted after a command ran, successfully or not."""
+        self.output = Signal[str]()
+        """Emitted for everything commands print."""
+        self.command_events = CommandEvents()
+        """Signals for commands being added, removed or replaced."""
+        self._commands: dict[str, BaseCommand] = {}
         self._contexts = ContextRegistry()
         self.event_handler = event_handler
         self._command_history: list[str] = []
@@ -98,10 +99,6 @@ class CommandStore:
             self._history_path.parent.mkdir(parents=True, exist_ok=True)
         for cmd in commands or []:
             self.register_command(cmd)
-
-    @property
-    def command_events(self) -> DictEvents:
-        return self._commands.events
 
     def _initialize_sync(self) -> None:
         """Initialize the store synchronously."""
@@ -232,7 +229,8 @@ class CommandStore:
 
     def clear(self) -> None:
         """Clear all commands and contexts from the store."""
-        self._commands.clear()
+        for name in list(self._commands):
+            self.unregister_command(name)
         self._contexts = ContextRegistry()
         self._command_history.clear()
         # if self._history_path and self._history_path.exists():
@@ -301,10 +299,15 @@ class CommandStore:
 
         if not command.is_available():
             return
-        if command.name in self._commands and not replace:
+        old = self._commands.get(command.name)
+        if old is not None and not replace:
             msg = f"Command {command.name!r} already registered"
             raise ValueError(msg)
         self._commands[command.name] = command
+        if old is None:
+            self.command_events.added.emit(command.name, command)
+        elif old is not command:
+            self.command_events.changed.emit(command.name, old, command)
 
     def unregister_command(self, name: str) -> None:
         """Remove a command.
@@ -312,9 +315,9 @@ class CommandStore:
         Args:
             name: Name of command to remove
         """
-        if name in self._commands:
-            del self._commands[name]
+        if (command := self._commands.pop(name, None)) is not None:
             logger.debug("Unregistered command: %s", name)
+            self.command_events.removed.emit(name, command)
 
     def get_command(self, name: str) -> BaseCommand | None:
         """Get command by name.

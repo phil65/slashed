@@ -21,7 +21,8 @@ Python >= 3.14, package in `src/slashed/`.
   (`register_command`, `add_command`, `@store.command`), execution (`execute_command`,
   `execute_command_with_context`, `execute_command_auto`, `execute_shell*`), history, typed
   context registry, builtin/system commands (`initialize()` / `register_builtin_commands`).
-  psygnal signals: `command_executed`, `output`, `command_events` (an `EventedDict`).
+  Signals: `command_executed`, `output`, `command_events` (`added`, `removed`, `changed`).
+- `src/slashed/signals.py`: `Signal` (sync callback list) and `CommandEvents`.
 - `src/slashed/registry.py`: `CommandRegistry`, collects decorated functions at import time,
   `register_to(store)` later.
 - `src/slashed/context.py`: `ContextRegistry`, type-based context matching. Finds the
