@@ -241,26 +241,15 @@ class MultiValueCompleter(CompletionProvider):
         context: CompletionContext[Any],
     ) -> AsyncIterator[CompletionItem]:
         """Get completions for current value."""
-        # Use full text instead of just current_word for splitting
-        full_text = context._document.text
-        values = full_text.split(self.delimiter)
-
-        # Current value is what's being typed
-        current = context.current_word
+        # An item replaces the current word, so the values before the last one are kept
+        previous, delimiter, current = context.current_word.rpartition(self.delimiter)
+        prefix = previous + delimiter
         if self.strip:
             current = current.strip()
 
         # Create modified context with just the current value
         mod_context = copy(context)
         mod_context._current_word = current
-
-        # Build prefix from previous values if we have more than one value
-        prefix = ""
-        if len(values) > 1:
-            prefix = self.delimiter.join(values[:-1])
-            prefix = f"{prefix}{self.delimiter}"
-            if self.strip:
-                prefix = f"{prefix} "
 
         # Get completions and add prefix
         async for item in self.provider.get_completions(mod_context):
