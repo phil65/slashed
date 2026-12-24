@@ -539,16 +539,19 @@ class CommandStore:
         return await self.execute_shell(command_line, ctx)
 
     def register_builtin_commands(self) -> None:
-        """Register default system commands."""
+        """Register default system commands.
+
+        Names which are already registered are skipped, an app's own `help` stays.
+        """
         from slashed.builtin import get_builtin_commands
 
         logger.debug("Registering builtin commands")
-        for command in get_builtin_commands():
-            self.register_command(command)
-
+        commands = get_builtin_commands()
         # System commands only if enabled
         if self._enable_system_commands:
-            for command in get_system_commands():
+            commands.extend(get_system_commands())
+        for command in commands:
+            if command.name not in self._commands:
                 self.register_command(command)
 
     def add_command(
