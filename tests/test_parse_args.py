@@ -500,3 +500,58 @@ class TestBoolFlags:
 
         with pytest.raises(CommandError, match="Cannot convert 'maybe' to bool"):
             parse_args(func, context, ["maybe"], {})
+
+
+def _search(ctx: CommandContext, pattern: str, *, type: str = "any"):  # noqa: A002
+    pass
+
+
+def _copy(ctx: CommandContext, source: str, *, to: str):
+    pass
+
+
+def test_positional_words_dont_fill_keyword_only_params(context: CommandContext):
+    with pytest.raises(CommandError, match=r"Expected at most 1 \(\['pattern'\]\), got 2"):
+        parse_args(_search, context, ["foo", "bar"], {})
+    with pytest.raises(CommandError, match="Too many positional arguments"):
+        parse_args(_copy, context, ["a", "b"], {})
+    with pytest.raises(CommandError, match=r"Missing required arguments: \['to'\]"):
+        parse_args(_copy, context, ["a"], {})
+    assert parse_args(_copy, context, ["a"], {"to": "b"}) == ([context, "a"], {"to": "b"})
+
+
+def _named_and_variadic(
+    ctx: CommandContext, count: int, *args: str, force: bool = False, **kwargs: str
+):
+    pass
+
+
+def test_named_params_next_to_args_and_kwargs(context: CommandContext):
+    """`*args, **kwargs` don't switch off conversion and checks of the named parameters."""
+    parsed = parse_args(_named_and_variadic, context, ["3", "4"], {"force": "false", "x": "1"})
+    assert parsed == ([context, 3, "4"], {"force": False, "x": "1"})
+    with pytest.raises(CommandError, match="Cannot convert 'abc' to int"):
+        parse_args(_named_and_variadic, context, ["abc"], {})
+    with pytest.raises(CommandError, match=r"Missing required arguments: \['count'\]"):
+        parse_args(_named_and_variadic, context, [], {"x": "1"})
+
+
+def _numbers(ctx: CommandContext, *numbers: int, **weights: float):
+    pass
+
+
+def test_values_of_args_and_kwargs_are_converted(context: CommandContext):
+    parsed = parse_args(_numbers, context, ["1", "2"], {"a": "0.5"})
+    assert parsed == ([context, 1, 2], {"a": 0.5})
+    with pytest.raises(CommandError, match="Cannot convert 'x' to int for parameter 'numbers'"):
+        parse_args(_numbers, context, ["1", "x"], {})
+    with pytest.raises(CommandError, match="Cannot convert 'x' to float for parameter 'a'"):
+        parse_args(_numbers, context, [], {"a": "x"})
+
+
+async def test_raw_command_gets_strings(store: CommandStore, context: CommandContext):
+    got: list[object] = []
+    command = Command.from_raw(lambda _ctx, args, kwargs: got.append((args, kwargs)), name="raw")
+    store.register_command(command)
+    await store.execute_command("raw 1 --n 2 --flag true", context)
+    assert got == [(["1"], {"n": "2", "flag": "true"})]

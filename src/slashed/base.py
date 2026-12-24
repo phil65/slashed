@@ -596,44 +596,29 @@ def parse_args(
     kwargs = _underscore_kwargs(kwargs, parameters_for_matching)
 
     # Check for variadic parameters (*args, **kwargs)
-    has_var_positional = any(
-        p.kind == inspect.Parameter.VAR_POSITIONAL for p in parameters_for_matching.values()
-    )
-    has_var_keyword = any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters_for_matching.values()
-    )
-
-    # If function accepts *args and **kwargs, just pass everything through
-    if has_var_positional and has_var_keyword:
-        call_args.extend(args)
-        return call_args, kwargs
+    by_kind = {p.kind: name for name, p in parameters_for_matching.items()}
+    var_positional = by_kind.get(inspect.Parameter.VAR_POSITIONAL)
+    var_keyword = by_kind.get(inspect.Parameter.VAR_KEYWORD)
 
     # Get parameters BEFORE VAR_POSITIONAL (regular positional params)
-    # and parameters AFTER VAR_POSITIONAL (keyword-only params)
+    # and parameters AFTER VAR_POSITIONAL or a bare `*` (keyword-only params)
     pre_var_positional: list[tuple[str, inspect.Parameter]] = []
     post_var_positional: list[tuple[str, inspect.Parameter]] = []
-    found_var_positional = False
 
     for name, param in parameters_for_matching.items():
-        if param.kind == inspect.Parameter.VAR_POSITIONAL:
-            found_var_positional = True
-        elif param.kind == inspect.Parameter.VAR_KEYWORD:
-            continue  # Skip **kwargs
-        elif found_var_positional:
+        if name in (var_positional, var_keyword):
+            continue  # Skip *args and **kwargs
+        if param.kind == inspect.Parameter.KEYWORD_ONLY:
             post_var_positional.append((name, param))
         else:
             pre_var_positional.append((name, param))
 
-    # param_list for backwards compatibility - only non-variadic params
-    param_list = pre_var_positional + post_var_positional
-    [name for name, param in param_list if param.default == inspect.Parameter.empty]
-
     # When there's VAR_POSITIONAL, positional args after the pre_var params go to *args
     # Only check for too many args if there's no VAR_POSITIONAL
-    if not has_var_positional:
-        max_positional = len(param_list)
+    if var_positional is None:
+        max_positional = len(pre_var_positional)
         if len(args) > max_positional:
-            param_names_list = [name for name, _ in param_list]
+            param_names_list = [name for name, _ in pre_var_positional]
             msg = (
                 f"Too many positional arguments. Expected at most {max_positional} "
                 f"({param_names_list}), got {len(args)}"
@@ -668,34 +653,30 @@ def parse_args(
         raise CommandError(msg)
 
     # Validate keyword arguments exist in signature (skip if function has **kwargs)
-    if not has_var_keyword:
+    if var_keyword is None:
         for name in kwargs:
             if name not in parameters_for_matching:
                 msg = f"Unknown argument: {name}"
                 raise CommandError(msg)
 
     # Coerce positional arguments to their annotated types
-    # When there's VAR_POSITIONAL, only args up to pre_var_positional count get coerced
-    # to named params. The rest go directly to *args.
+    # Args beyond pre_var_positional count go to *args and get its annotated type
     coerced_args: list[Any] = []
-    coercible_params = pre_var_positional if has_var_positional else param_list
     for idx, arg_value in enumerate(args):
-        if idx < len(coercible_params):
-            param_name, _param = coercible_params[idx]
-            annotation = type_hints.get(param_name, inspect.Parameter.empty)
-            coerced_args.append(_coerce_value(arg_value, annotation, param_name))
+        if idx < len(pre_var_positional):
+            param_name = pre_var_positional[idx][0]
         else:
-            # Extra args - either go to *args or were already caught as too many
-            coerced_args.append(arg_value)
+            assert var_positional is not None  # else caught as too many
+            param_name = var_positional
+        annotation = type_hints.get(param_name, inspect.Parameter.empty)
+        coerced_args.append(_coerce_value(arg_value, annotation, param_name))
 
-    # Coerce keyword arguments to their annotated types
+    # Coerce keyword arguments to their annotated types (unknown ones to that of **kwargs)
     coerced_kwargs: dict[str, Any] = {}
     for name, value in kwargs.items():
-        if name in parameters_for_matching:
-            annotation = type_hints.get(name, inspect.Parameter.empty)
-            coerced_kwargs[name] = _coerce_value(value, annotation, name)
-        else:
-            coerced_kwargs[name] = value
+        param_name = name if name in parameters_for_matching else var_keyword
+        annotation = type_hints.get(param_name or name, inspect.Parameter.empty)
+        coerced_kwargs[name] = _coerce_value(value, annotation, name)
 
     # Add positional arguments and kwargs
     call_args.extend(coerced_args)
