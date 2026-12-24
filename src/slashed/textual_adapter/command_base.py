@@ -50,7 +50,7 @@ class CommandWidgetMixin[TContext]:
         output_id: str = "main-output",
         status_id: str | None = None,
         show_notifications: bool = False,
-        enable_system_commands: bool = True,
+        enable_system_commands: bool = False,
     ) -> None:
         # Create store internally
         self.store = CommandStore(enable_system_commands=enable_system_commands)

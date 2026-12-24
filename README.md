@@ -577,6 +577,17 @@ if __name__ == "__main__":
     app.run()
 ```
 
+Instead of `SlashedApp`, any Textual app can use the `CommandInput` and `CommandTextArea` widgets,
+which come with their own command store (`widget.store`). As with `CommandStore`, the system
+commands (`/exec`, `/run`, `/ps`, `/sysinfo`, `/kill`, `/env`) are off by default; whoever can type
+into the widget can use them. To enable them:
+
+```python
+from slashed.textual_adapter import CommandInput
+
+command_input = CommandInput(output_id="main-output", enable_system_commands=True)
+```
+
 Both integrations support:
 - Command completion
 - Command history
