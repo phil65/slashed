@@ -655,6 +655,10 @@ with router.temporary_context(db_context):
     await router.execute("query 'SELECT 1'", output)  # No prefix needed
 ```
 
+Without `allowed_commands` a route allows every command, with an empty set none. The allow-list
+also applies while the context of a route is active: other commands, like `help`, then run with
+the global context.
+
 The routing system provides:
 - Route-specific command permissions
 - Automatic context switching

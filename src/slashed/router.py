@@ -34,7 +34,7 @@ class Route[TContext]:
     """Route description"""
 
     allowed_commands: set[str] | None = None
-    """Optional set of allowed commands for this route"""
+    """Optional set of allowed commands for this route (None: all, empty: none)"""
 
     def can_execute(self, command: str) -> bool:
         """Check if command is allowed for this route.
@@ -45,7 +45,7 @@ class Route[TContext]:
         Returns:
             True if command is allowed, False otherwise
         """
-        return not self.allowed_commands or command in self.allowed_commands
+        return self.allowed_commands is None or command in self.allowed_commands
 
 
 @dataclass
@@ -127,7 +127,8 @@ class CommandRouter[TGlobalContext, TRouteContext]:
             prefix: Route prefix (without @)
             context: Context for this route
             description: Route description
-            allowed_commands: Optional set of allowed command names
+            allowed_commands: Optional set of allowed command names. None allows all
+                commands, an empty set none.
 
         Raises:
             ValueError: If route prefix already exists
@@ -148,6 +149,9 @@ class CommandRouter[TGlobalContext, TRouteContext]:
     def set_active_context(self, context: TRouteContext | None) -> None:
         """Set default context for unrouted commands.
 
+        If the context belongs to a route, commands the route doesn't allow run with the
+        global context.
+
         Args:
             context: Context to set as active, or None to use global
         """
@@ -156,6 +160,9 @@ class CommandRouter[TGlobalContext, TRouteContext]:
     @contextmanager
     def temporary_context(self, context: TRouteContext) -> Generator[None]:
         """Temporarily switch context.
+
+        If the context belongs to a route, commands the route doesn't allow run with the
+        global context.
 
         Args:
             context: Context to use temporarily
@@ -201,43 +208,30 @@ class CommandRouter[TGlobalContext, TRouteContext]:
     def _parse_route_internal(self, command: str) -> ParsedRoute[TGlobalContext | TRouteContext]:
         """Internal method for initial route parsing."""
         if not command.startswith("@"):
-            # No route - check if command is restricted to a route
-            words = split_words(command)
-            if not words:
-                msg = "Empty command"
-                raise CommandError(msg)
-            command_name = words[0]
-
-            # If we have an active context, check if it matches any route context
-            if self._active_context:
+            command_name = _command_name(command)
+            active = self._active_context
+            if active:
                 for route in self._routes.values():
-                    if route.context == self._active_context:
-                        # We're in the right context,
-                        # allow the command if it's in allowed_commands
-                        if not route.allowed_commands or command_name in route.allowed_commands:
+                    if route.context == active:
+                        if route.can_execute(command_name):
                             return ParsedRoute[TGlobalContext | TRouteContext](
-                                context=self._active_context,
+                                context=active,
                                 command=command,
                             )
-                        break  # Found matching route but command not allowed
+                        # The active route doesn't allow the command
+                        active = None
+                        break
 
-            # No matching active context, check if command is restricted
-            for route in self._routes.values():
-                if route.allowed_commands and command_name in route.allowed_commands:
-                    # Command is restricted to a route but no route specified
-                    msg = f"Command '{command_name}' requires a route prefix"
-                    raise CommandError(msg)
-
+            self._check_needs_no_route(command_name)
             return ParsedRoute[TGlobalContext | TRouteContext](
-                context=self._active_context or self.global_context,
+                context=active or self.global_context,
                 command=command,
             )
 
         prefix, _, rest = command.partition(" ")
         route_name = prefix.lstrip("@")
-        rest_words = split_words(rest) if rest.strip() else []
 
-        if not rest_words:
+        if not rest.strip():
             msg = "Missing command after route prefix"
             raise CommandError(msg)
 
@@ -246,7 +240,7 @@ class CommandRouter[TGlobalContext, TRouteContext]:
             raise CommandError(msg)
 
         route = self._routes[route_name]
-        command_name = rest_words[0]
+        command_name = _command_name(rest)
 
         if not route.can_execute(command_name):
             msg = f"Command '{command_name}' not allowed for route @{route_name}"
@@ -258,6 +252,13 @@ class CommandRouter[TGlobalContext, TRouteContext]:
             command=rest,
             route=unified_route,
         )
+
+    def _check_needs_no_route(self, command_name: str) -> None:
+        """Raise a CommandError if the command is restricted to a route."""
+        for route in self._routes.values():
+            if route.allowed_commands and command_name in route.allowed_commands:
+                msg = f"Command '{command_name}' requires a route prefix"
+                raise CommandError(msg)
 
     def parse_global_command(self, command: str) -> ParsedRoute[TGlobalContext]:
         """Parse a command using global context.
@@ -275,18 +276,7 @@ class CommandRouter[TGlobalContext, TRouteContext]:
             msg = "Routing prefix not allowed for global commands"
             raise CommandError(msg)
 
-        # Check if command is restricted to a route
-        words = split_words(command)
-        if not words:
-            msg = "Empty command"
-            raise CommandError(msg)
-        command_name = words[0]
-        for route in self._routes.values():
-            if route.allowed_commands and command_name in route.allowed_commands:
-                # Command is restricted to a route but no route specified
-                msg = f"Command '{command_name}' requires a route prefix"
-                raise CommandError(msg)
-
+        self._check_needs_no_route(_command_name(command))
         return ParsedRoute(context=self.global_context, command=command)
 
     def parse_routed_command(self, command: str) -> ParsedRoute[TRouteContext]:
@@ -452,3 +442,16 @@ class CommandRouter[TGlobalContext, TRouteContext]:
         except CommandError:
             # Ignore routing errors during completion
             pass
+
+
+def _command_name(command: str) -> str:
+    """Name of the command the store runs for a line.
+
+    Raises:
+        CommandError: If the line is empty or can't be split
+    """
+    words = split_words(command)
+    if not words:
+        msg = "Empty command"
+        raise CommandError(msg)
+    return words[0]

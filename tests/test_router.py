@@ -401,3 +401,60 @@ async def test_route_prefix_without_command_raises_command_error(
         await router.execute(line, output)
     with pytest.raises(CommandError, match="Missing command after route prefix"):
         await router.execute_routed(line, output)
+
+
+@pytest.mark.parametrize("line", ["'query' x", r"qu\ery x", 'qu""ery x'])
+async def test_quoted_command_name_is_checked(
+    router: CommandRouter[GlobalContext, DbContext | FsContext], line: str
+):
+    """The command name is read like the store does, quotes don't change it."""
+    output = _TestOutputWriter()
+    for execute in (router.execute, router.execute_global):
+        with pytest.raises(CommandError, match="Command 'query' requires a route prefix"):
+            await execute(line, output)
+    with pytest.raises(CommandError, match="Command 'test' not allowed"):
+        await router.execute("@db 'test'", output)
+    assert output.messages == []
+    await router.execute(f"@db {line}", output)
+    assert len(output.messages) == 1
+
+
+async def test_empty_allowed_commands_allows_nothing(
+    router: CommandRouter[GlobalContext, DbContext | FsContext],
+):
+    router.add_route("locked", FsContext(base_path="/locked"), allowed_commands=set())
+    output = _TestOutputWriter()
+    assert not router._routes["locked"].can_execute("test")
+    with pytest.raises(CommandError, match="Command 'test' not allowed for route @locked"):
+        await router.execute("@locked test", output)
+    with router.temporary_context(FsContext(base_path="/locked")):
+        assert router._parse_route_internal("test").context is router.global_context
+    document = MagicMock(text="@locked te", current_line="@locked te", cursor_position=10)
+    document.get_word_before_cursor.return_value = "te"
+    context = CompletionContext[Any](document, router.commands.create_context(None))
+    assert [item.text async for item in router.get_completions(context)] == []
+
+
+async def test_active_route_context_is_only_used_for_allowed_commands(
+    router: CommandRouter[GlobalContext, DbContext | FsContext],
+):
+    """Commands the route doesn't allow stay usable, with the global context."""
+    used: list[object] = []
+
+    async def spy(ctx: CommandContext[Any]) -> None:
+        used.append(ctx.data)
+
+    router.commands.add_command("spy", spy)
+    router.commands.add_command("query2", spy)
+    db_context = DbContext(connection="test:///db2", timeout=30)
+    router.add_route("db2", db_context, allowed_commands={"query2"})
+    output = _TestOutputWriter()
+    with router.temporary_context(db_context):
+        await router.execute("query2", output)
+        await router.execute("spy", output)
+        with pytest.raises(CommandError, match="Command 'query' requires a route prefix"):
+            await router.execute("query x", output)
+    other = FsContext(base_path="/no-route")
+    with router.temporary_context(other):
+        await router.execute("spy", output)
+    assert used == [db_context, router.global_context, other]
