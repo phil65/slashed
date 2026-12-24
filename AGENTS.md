@@ -30,7 +30,8 @@ Python >= 3.14, package in `src/slashed/`.
 - `src/slashed/router.py`: `CommandRouter[TGlobal, TRoute]`, `@prefix` routing to per-route
   contexts with allowed-command sets and `temporary_context()`.
 - `src/slashed/shell_executor.py`: `ShellExecutor`, bashlex-based parsing of `&&`, `||`, `;`
-  and pipes across slash commands. Redirections and assignments are ignored. Flag splitting
+  and pipes across slash commands. Redirections and assignments are ignored, lines with compound
+  commands (`(...)`, `{...}`, `if`) are rejected before anything runs. Flag splitting
   (`--name value`, `--name=value`, `-x value`, valueless `bool` flags from `base.bool_flags`)
   is `base.split_args`, shared with `parse_command`.
 - `src/slashed/completion.py`: `CompletionItem`, `CompletionContext`, `CompletionProvider`
