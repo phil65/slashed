@@ -25,7 +25,7 @@ from slashed.base import (
 from slashed.builtin import get_system_commands
 from slashed.completion import CompletionContext
 from slashed.context import ContextRegistry
-from slashed.events import CommandExecutedEvent
+from slashed.events import CommandExecutedEvent, handle_event
 from slashed.exceptions import CommandError
 from slashed.log import get_logger
 from slashed.output import CallbackOutputWriter, DefaultOutputWriter
@@ -424,40 +424,36 @@ class CommandStore:
             logger.debug(msg, parsed.name, parsed.args.args, parsed.args.kwargs)
             # Execute it with all args, letting command handle help if it wants to
             result = await command.execute(ctx, parsed.args.args, parsed.args.kwargs)
-            event = CommandExecutedEvent(
-                command=command_str,
-                context=ctx,
-                success=True,
-                result=result,
-            )
-            if self.event_handler:
-                await self.event_handler(event)
-            self.command_executed.emit(event)
         except CommandError as e:
-            event = CommandExecutedEvent(
-                command=command_str,
-                context=ctx,
-                success=False,
-                error=e,
-            )
-            if self.event_handler:
-                await self.event_handler(event)
-            self.command_executed.emit(event)
+            await self._emit_executed(command_str, ctx, error=e)
             raise
         except Exception as e:
             msg = f"Command execution failed: {e}"
-            event = CommandExecutedEvent(
-                command=command_str,
-                context=ctx,
-                success=False,
-                error=e,
-            )
-            if self.event_handler:
-                await self.event_handler(event)
-            self.command_executed.emit(event)
+            await self._emit_executed(command_str, ctx, error=e)
             raise CommandError(msg) from e
-        else:
-            return result
+        # Not in the `try`: an error of an observer is not an error of the command
+        await self._emit_executed(command_str, ctx, result=result)
+        return result
+
+    async def _emit_executed(
+        self,
+        command: str,
+        ctx: CommandContext[Any],
+        *,
+        result: Any = None,
+        error: Exception | None = None,
+    ) -> None:
+        """Tell the event handler and the `command_executed` signal about a command."""
+        event = CommandExecutedEvent(
+            command=command,
+            context=ctx,
+            success=error is None,
+            result=result,
+            error=error,
+        )
+        if self.event_handler:
+            await handle_event(self.event_handler, event)
+        self.command_executed.emit(event)
 
     async def execute_command_with_context[T](
         self,

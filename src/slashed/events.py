@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+import inspect
 from typing import TYPE_CHECKING, Any
 
 
@@ -52,3 +53,10 @@ CommandStoreEvent = (
 
 
 CommandStoreEventHandler = Callable[[CommandStoreEvent], Any | Awaitable[Any]]
+
+
+async def handle_event(handler: CommandStoreEventHandler, event: CommandStoreEvent) -> None:
+    """Call an event handler, which may be synchronous or not."""
+    result = handler(event)
+    if inspect.isawaitable(result):
+        await result
