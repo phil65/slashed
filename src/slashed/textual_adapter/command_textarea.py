@@ -8,7 +8,7 @@ from textual.events import Key  # noqa: TC002
 from textual.widgets import TextArea
 
 from slashed.completion import CompletionContext, CompletionItem
-from slashed.textual_adapter.command_base import CommandWidgetMixin
+from slashed.textual_adapter.command_base import CommandWidgetMixin, split_current_word
 from slashed.textual_adapter.dropdown import CompletionOption
 
 
@@ -118,7 +118,7 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
         if command := self.store.get_command(command_name):
             if command_name == "help":
                 # Special case for help command - filter by current argument
-                current_arg = parts[-1] if len(parts) > 1 else ""
+                _, current_arg = split_current_word(first_line)
                 self.logger.debug("Help completion filtering with arg: %r", current_arg)
                 matches = [
                     cmd for cmd in self.store.list_commands() if cmd.name.startswith(current_arg)
@@ -137,7 +137,7 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
                 self.logger.debug("Found completer for command: %s", command_name)
 
                 # Create a new document for just the argument part
-                arg_text = parts[-1] if len(parts) > 1 else ""
+                _, arg_text = split_current_word(first_line)
                 arg_document = Document(text=arg_text, cursor_position=len(arg_text))
                 arg_context = CompletionContext(document=arg_document, command_context=self.context)
 
@@ -173,6 +173,7 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
             # Update selection
             if self._dropdown.option_count:
                 self._dropdown.highlighted = 0
+            self._selection_moved = False
         else:
             self.logger.debug("No completions found, hiding dropdown")
             self.action_hide_dropdown()
@@ -187,11 +188,13 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
         """Move selection up in dropdown."""
         if self._showing_dropdown and self._dropdown.option_count:
             self._dropdown.action_cursor_up()
+            self._selection_moved = True
 
     def action_navigate_down(self) -> None:
         """Move selection down in dropdown."""
         if self._showing_dropdown and self._dropdown.option_count:
             self._dropdown.action_cursor_down()
+            self._selection_moved = True
 
     def action_accept_completion(self) -> None:
         """Accept the currently selected completion."""
@@ -210,12 +213,9 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
             # Command completion - replace first line
             new_line = f"/{completion.text}"
         else:
-            # Argument completion - replace just the last part or add new part
-            if len(parts) > 1:
-                parts[-1] = completion.text
-            else:
-                parts.append(completion.text)
-            new_line = "/" + " ".join(parts)
+            # Argument completion - replace the word being typed, keep the rest
+            start, _ = split_current_word(first_line)
+            new_line = f"{start}{completion.text}"
 
         # Replace first line while keeping rest of content
         lines = self.text.splitlines()
@@ -251,25 +251,16 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
                     self.action_accept_completion()
                     event.prevent_default()
                     event.stop()
+                case "enter" if self._selection_moved:
+                    self.action_accept_completion()
+                    event.prevent_default()
+                    event.stop()
+                    return
                 case "enter":
-                    first_line = self.get_first_line()
-                    if first_line.startswith("/"):
-                        # Check if we have a complete command match
-                        command = first_line[1:]
-                        commands = [
-                            cmd
-                            for cmd in self.store.list_commands()
-                            if cmd.name.startswith(command)
-                        ]
-                        if len(commands) == 1:
-                            # Complete match - accept and execute
-                            self.action_accept_completion()
-                            self.action_hide_dropdown()
-                            self._create_command_task(commands[0].name)
-                            self.clear_input()
-                        else:
-                            # Just accept completion
-                            self.action_accept_completion()
+                    # The first option is highlighted without the user choosing it
+                    command = self._complete_command_name(self.get_first_line()[1:])
+                    self._create_command_task(command)
+                    self.clear_input()
                     event.prevent_default()
                     event.stop()
                     return

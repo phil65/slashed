@@ -20,6 +20,13 @@ if TYPE_CHECKING:
     from textual.screen import Screen
 
 
+def split_current_word(line: str) -> tuple[str, str]:
+    """Split a line into the part to keep and the word being typed (empty after a space)."""
+    words = line.split()
+    word = words[-1] if words and not line[-1].isspace() else ""
+    return line[: len(line) - len(word)], word
+
+
 class CommandWidgetMixin[TContext]:
     """Mixin that adds command functionality to input widgets."""
 
@@ -45,6 +52,7 @@ class CommandWidgetMixin[TContext]:
             data=context_data, output_writer=self.output_writer
         )
         self._showing_dropdown = False
+        self._selection_moved = False  # by the user, since the dropdown was filled
         self._command_tasks: set[asyncio.Task[None]] = set()
         self.logger = logging.getLogger(f"slashed.textual.command_input.{self.id}")
         self._output_id = output_id
@@ -70,6 +78,13 @@ class CommandWidgetMixin[TContext]:
     def is_command_mode(self) -> bool:
         """Check if current input is a command."""
         return self.get_first_line().startswith("/")
+
+    def _complete_command_name(self, command: str) -> str:
+        """The command name a single word stands for if only one name starts with it."""
+        if not command or self.store.get_command(command):
+            return command
+        names = [cmd.name for cmd in self.store.list_commands() if cmd.name.startswith(command)]
+        return names[0] if len(names) == 1 else command
 
     def on_mount(self) -> None:
         """Set up when mounted."""
