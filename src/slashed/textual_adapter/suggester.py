@@ -32,9 +32,17 @@ class SlashedSuggester(Suggester):
             context: Command execution context
             case_sensitive: Whether to use case-sensitive matching
         """
-        super().__init__(case_sensitive=case_sensitive)
+        # Textual would pass the casefolded input, and cache results although they depend on
+        # the store, the context and dynamic completers.
+        super().__init__(use_cache=False, case_sensitive=True)
         self._store = store
         self.context = context
+        self._ignore_case = not case_sensitive
+
+    def _matches(self, text: str, word: str) -> bool:
+        """Whether `text` starts with the typed `word`."""
+        start = text[: len(word)]
+        return start == word or (self._ignore_case and start.casefold() == word.casefold())
 
     async def get_suggestion(self, value: str) -> str | None:  # noqa: PLR0911
         """Get completion suggestion for current input value."""
@@ -57,13 +65,10 @@ class SlashedSuggester(Suggester):
                         current_word = completion_context.current_word
                         # Find first matching completion
                         async for completion in completer.get_completions(completion_context):
-                            if not current_word or completion.text.startswith(current_word):
-                                # For argument completion, preserve the cmd part
-                                cmd_part = value[: value.find(" ") + 1]
-                                # If we have a current word, replace it
-                                if current_word:
-                                    cmd_part = value[: -len(current_word)]
-                                return f"{cmd_part}{completion.text}"
+                            if self._matches(completion.text, current_word):
+                                # Replace the current word, keep the rest as typed
+                                start = value[: len(value) - len(current_word)]
+                                return f"{start}{completion.text}"
                         return None
 
                 return None
@@ -71,7 +76,7 @@ class SlashedSuggester(Suggester):
             # Otherwise complete command names
             word = value[1:]  # Remove slash
             for cmd in self._store.list_commands():
-                if cmd.name.startswith(word):
+                if self._matches(cmd.name, word):
                     return f"/{cmd.name}"
 
         except Exception:  # noqa: BLE001
