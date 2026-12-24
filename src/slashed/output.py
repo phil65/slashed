@@ -14,15 +14,38 @@ if TYPE_CHECKING:
     from rich.console import Console
 
 
+class Markup(str):
+    """Message whose markup is interpreted, for commands which style their output.
+
+    Output writers show plain strings as they are. Rich based writers read this as rich
+    markup, the Textual one as Textual markup, others print the tags. Escape foreign text
+    in it (`rich.markup.escape` / `textual.markup.escape`).
+
+    Example:
+        ```python
+        await ctx.print(Markup(f"[bold]{escape(title)}[/]"))
+        ```
+    """
+
+    __slots__ = ()
+
+
 class DefaultOutputWriter(OutputWriter):
-    """Default output implementation using rich if available."""
+    """Default output implementation using rich if available.
+
+    Messages are printed as plain text, `Markup` messages as rich markup.
+    """
 
     def __init__(self, **console_kwargs: Any) -> None:
         """Initialize output writer.
 
         Args:
-            **console_kwargs: Optional kwargs passed to rich.Console constructor
+            **console_kwargs: Optional kwargs passed to rich.Console constructor.
+                `markup=True` interprets markup in every message.
         """
+        console_kwargs.setdefault("markup", False)
+        # Emoji codes (`:bug:`) belong to the markup
+        console_kwargs.setdefault("emoji", console_kwargs["markup"])
         try:
             from rich.console import Console
 
@@ -36,7 +59,10 @@ class DefaultOutputWriter(OutputWriter):
         Uses rich.Console if available, else regular print().
         """
         if self._console is not None:
-            self._console.print(message)
+            if isinstance(message, Markup):
+                self._console.print(message, markup=True, emoji=True)
+            else:
+                self._console.print(message)
         else:
             print(message, file=sys.stdout)
 

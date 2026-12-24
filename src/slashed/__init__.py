@@ -44,6 +44,7 @@ from slashed.router import CommandRouter, Route, RouteInfo, ParsedRoute
 from slashed.exceptions import CommandError, ExitCommandError
 from slashed.output import (
     DefaultOutputWriter,
+    Markup,
     QueueOutputWriter,
     CallbackOutputWriter,
     TransformOutputWriter,
@@ -99,6 +100,7 @@ __all__ = [  # noqa: RUF022
     "PathCompleter",
     # Output
     "DefaultOutputWriter",
+    "Markup",
     # Exceptions
     "ExitCommandError",
     # Version

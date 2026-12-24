@@ -583,6 +583,19 @@ Both integrations support:
 - Typed context data
 - Rich output formatting
 
+Commands print plain text: brackets in a message are shown as they are. To style output, print
+a `Markup` message, which `DefaultOutputWriter` reads as rich markup and the Textual widgets as
+Textual markup. Escape text from elsewhere in it:
+
+```python
+from rich.markup import escape  # Textual: from textual.markup import escape
+from slashed import CommandContext, Markup
+
+
+async def show(ctx: CommandContext, title: str):
+    await ctx.print(Markup(f"[bold green]{escape(title)}[/]"))
+```
+
 
 ## Command Routing System
 
