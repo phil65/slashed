@@ -172,8 +172,8 @@ class ContextRegistry:
 
         return None
 
-    def match_command(self, command: BaseCommand) -> ContextRegistration[Any] | None:
-        """Find matching context for command based on signature."""
+    def _get_context_types(self, command: BaseCommand) -> list[Any]:
+        """Get the context types the `ctx` parameter of a command accepts."""
         from typing import Union
 
         # Inspect the user-defined callable: the generic `execute` of SlashedCommand
@@ -188,11 +188,11 @@ class ContextRegistry:
             params = get_type_hints(target)
         except NameError, TypeError:
             logger.debug("Could not resolve type hints for command %s", command.name)
-            return None
+            return []
 
         if "ctx" not in params:
             logger.debug("Command %s has no ctx parameter", command.name)
-            return None
+            return []
 
         # Extract required context type from type hint
         ctx_param = params["ctx"]
@@ -204,6 +204,21 @@ class ContextRegistry:
             for arg in get_args(ctx_param):
                 if typ := self._extract_context_type(arg):
                     possible_types.append(typ)  # noqa: PERF401
+        return possible_types
+
+    def accepts_any(self, command: BaseCommand) -> bool:
+        """Whether a command takes `CommandContext[Any]`, so that every context fits."""
+        return Any in self._get_context_types(command)
+
+    def match_command(self, command: BaseCommand) -> ContextRegistration[Any] | None:
+        """Find matching context for command based on signature.
+
+        A command which takes `CommandContext[Any]` asks for no specific context, so
+        none is matched.
+        """
+        possible_types = self._get_context_types(command)
+        if Any in possible_types:
+            return None
 
         # Try to find a match for any of the possible types
         for required_type in possible_types:

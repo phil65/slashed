@@ -247,8 +247,10 @@ class CommandStore:
 
         Args:
             command_str: Command to execute
-            fallback_context: Optional context to use if no match found
-            metadata: Additional metadata for context
+            fallback_context: Optional context to use if no match found. Commands with
+                `ctx: CommandContext[Any]` always get this one.
+            metadata: Additional metadata for context, added to the metadata of a
+                registered context
 
         Example:
             ```python
@@ -260,16 +262,21 @@ class CommandStore:
         Raises:
             CommandError: If no matching context is found and no fallback provided
         """
-        parsed = parse_command(command_str)
-        command = self.get_command(parsed.name)
+        # Only the name: execute_command knows how to parse the arguments
+        words = split_words(command_str)
+        if not words:
+            msg = "Empty command"
+            raise CommandError(msg)
+        command = self.get_command(words[0])
         if not command:
-            msg = f"Unknown command: {parsed.name}"
+            msg = f"Unknown command: {words[0]}"
             raise CommandError(msg)
 
         # Try to find matching context
         if reg := self._contexts.match_command(command):
-            ctx: CommandContext[Any] = self.create_context(reg.data, metadata=reg.metadata)
-        elif fallback_context is not None:
+            meta = {**reg.metadata, **(metadata or {})}
+            ctx: CommandContext[Any] = self.create_context(reg.data, metadata=meta)
+        elif fallback_context is not None or self._contexts.accepts_any(command):
             ctx = self.create_context(fallback_context, metadata=metadata)
         else:
             msg = f"No matching context found for command {command.name}"
