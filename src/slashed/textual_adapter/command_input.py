@@ -9,7 +9,7 @@ from textual.events import Key  # noqa: TC002
 from textual.widgets import Input
 
 from slashed.completion import CompletionContext, CompletionItem
-from slashed.textual_adapter.command_base import CommandWidgetMixin
+from slashed.textual_adapter.command_base import CommandWidgetMixin, split_current_word
 from slashed.textual_adapter.dropdown import CompletionOption
 
 
@@ -107,7 +107,7 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
         if command := self.store.get_command(command_name):
             if command_name == "help":
                 # Special case for help command - filter by current argument
-                arg = parts[-1] if len(parts) > 1 else ""
+                _, arg = split_current_word(self.value)
                 self.logger.debug("Help completion for arg: %r", arg)
                 matches = [cmd for cmd in self.store.list_commands() if cmd.name.startswith(arg)]
                 return [
@@ -124,7 +124,7 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
                 self.logger.debug("Found completer for command: %s", command_name)
 
                 # Create a new document for just the argument part
-                arg_text = parts[-1] if len(parts) > 1 else ""
+                _, arg_text = split_current_word(self.value)
                 arg_document = Document(text=arg_text, cursor_position=len(arg_text))
                 arg_context = CompletionContext(document=arg_document, command_context=self.context)
 
@@ -160,6 +160,7 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
             # Update selection
             if self._dropdown.option_count:
                 self._dropdown.highlighted = 0
+            self._selection_moved = False
         else:
             self.logger.debug("No completions found, hiding dropdown")
             self.action_hide_dropdown()
@@ -174,11 +175,13 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
         """Move selection up in dropdown."""
         if self._showing_dropdown and self._dropdown.option_count:
             self._dropdown.action_cursor_up()
+            self._selection_moved = True
 
     def action_navigate_down(self) -> None:
         """Move selection down in dropdown."""
         if self._showing_dropdown and self._dropdown.option_count:
             self._dropdown.action_cursor_down()
+            self._selection_moved = True
 
     def action_accept_completion(self) -> None:
         """Accept the currently selected completion."""
@@ -196,12 +199,9 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
             # Command completion - replace whole value
             new_value = f"/{completion.text}"
         else:
-            # Argument completion - replace just the last part or add new part
-            if len(parts) > 1:
-                parts[-1] = completion.text
-            else:
-                parts.append(completion.text)
-            new_value = "/" + " ".join(parts)
+            # Argument completion - replace the word being typed, keep the rest
+            start, _ = split_current_word(self.value)
+            new_value = f"{start}{completion.text}"
 
         self.logger.debug("Accepting completion: %s", new_value)
         self.value = new_value
@@ -230,12 +230,11 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
                     self.action_accept_completion()
                     event.prevent_default()
                     event.stop()
-                case "enter":
-                    # Only accept completion, don't execute yet
+                case "enter" if self._selection_moved:
                     self.action_accept_completion()
-                    event.prevent_default()
-                    # Don't stop event - let it continue to execute command
-                    return
+                case "enter":
+                    # The first option is highlighted without the user choosing it
+                    self.value = f"/{self._complete_command_name(self.value[1:])}"
 
         # Handle enter for command/text submission
         if event.key == "enter":
