@@ -65,13 +65,13 @@ class ExecCommand(SlashedCommand):
             raise
         stdout = stdout_b.decode(errors="replace")
         stderr = stderr_b.decode(errors="replace")
+        if stdout:
+            await ctx.print(f"```\n{stdout.rstrip()}\n```")
         if process.returncode:
             msg = f"Command failed with exit code {process.returncode}"
             if stderr:
                 msg = f"{msg}\n{stderr}"
             raise CommandError(msg)
-        if stdout:
-            await ctx.print(f"```\n{stdout.rstrip()}\n```")
         if stderr:
             await ctx.print(f"**stderr:**\n```\n{stderr.rstrip()}\n```")
 
@@ -144,7 +144,7 @@ class ProcessesCommand(SlashedCommand):
         for process in psutil.process_iter(["pid", "name", "status", "memory_percent"]):
             try:
                 pinfo = process.info
-                if not filter_by or filter_by.lower() in pinfo["name"].lower():
+                if not filter_by or filter_by.lower() in (pinfo["name"] or "").lower():
                     processes.append(pinfo)
             except psutil.NoSuchProcess, psutil.AccessDenied:
                 continue
@@ -154,7 +154,7 @@ class ProcessesCommand(SlashedCommand):
             return
 
         # Sort by memory usage
-        processes.sort(key=lambda x: x["memory_percent"], reverse=True)
+        processes.sort(key=lambda x: x["memory_percent"] or 0.0, reverse=True)
 
         # Format as markdown table
         lines = [
@@ -166,9 +166,10 @@ class ProcessesCommand(SlashedCommand):
 
         # Add processes (limit to top 20)
         for proc in processes[:20]:
-            lines.append(  # noqa: PERF401
-                f"| {proc['pid']} | {proc['memory_percent']:.1f}% | {proc['status']} | {proc['name']} |"  # noqa: E501
-            )
+            mem = f"{proc['memory_percent']:.1f}%" if proc["memory_percent"] is not None else "-"
+            status = proc["status"] or "-"
+            name = proc["name"] or "-"
+            lines.append(f"| {proc['pid']} | {mem} | {status} | {name} |")
 
         await ctx.print("\n".join(lines))
 
@@ -267,7 +268,8 @@ class KillCommand(SlashedCommand):
         killed = 0
         for proc in psutil.process_iter(["pid", "name"]):
             try:
-                if proc.info["name"].lower() == target.lower():
+                name = proc.info["name"]
+                if name and name.lower() == target.lower():
                     proc.terminate()
                     killed += 1
             except psutil.NoSuchProcess, psutil.AccessDenied:
