@@ -1,5 +1,6 @@
 """Tests for parse_args function, especially VAR_POSITIONAL (*args) handling."""
 
+from functools import partial
 from typing import Annotated
 
 import pytest
@@ -555,3 +556,89 @@ async def test_raw_command_gets_strings(store: CommandStore, context: CommandCon
     store.register_command(command)
     await store.execute_command("raw 1 --n 2 --flag true", context)
     assert got == [(["1"], {"n": "2", "flag": "true"})]
+
+
+def _connect(host: str, port: int, *, dry_run: Annotated[bool, Short("d")] = False):
+    return host, port, dry_run
+
+
+class _Connect:
+    def __call__(self, host: str, port: int, *, dry_run: Annotated[bool, Short("d")] = False):
+        return host, port, dry_run
+
+
+@pytest.mark.parametrize(
+    ("func", "args"),
+    [
+        pytest.param(_connect, "localhost 5", id="function"),
+        pytest.param(partial(_connect, "localhost"), "5", id="partial"),
+        pytest.param(_Connect(), "localhost 5", id="callable"),
+        pytest.param(partial(_Connect(), "localhost"), "5", id="partial-callable"),
+        pytest.param(partial(_connect, host="localhost"), "--port 5", id="keyword-bound"),
+    ],
+)
+@pytest.mark.parametrize(("flag", "dry_run"), [("", False), (" --dry-run", True), (" -d", True)])
+async def test_command_callable_type_hints(
+    store: CommandStore, func, args: str, flag: str, dry_run: bool
+):
+    store.register_command(Command(func, name="connect"))
+    assert await store.execute_command_with_context(f"connect {args}{flag}") == (
+        "localhost",
+        5,
+        dry_run,
+    )
+
+
+async def test_partial_bound_parameter_not_a_flag(store: CommandStore):
+    def command(bound: Annotated[bool, Short("b")], port: int, *, dry_run: bool = False):
+        return bound, port, dry_run
+
+    func = partial(command, True)
+    assert bool_flags(func) == {"dry_run", "dry-run"}
+    store.register_command(Command(func, name="connect"))
+    assert await store.execute_command_with_context("connect 5 --dry-run") == (True, 5, True)
+
+
+async def test_raw_command_accepts_ctx_keyword(store: CommandStore, context: CommandContext):
+    command = Command.from_raw(lambda ctx, args, kwargs: (ctx, args, kwargs), name="raw")
+    store.register_command(command)
+    result = await store.execute_command("raw 1 --ctx 5 --name test", context)
+    assert result == (context, ["1"], {"ctx": "5", "name": "test"})
+
+
+@pytest.mark.parametrize(
+    ("kind", "args", "port"),
+    [("direct", "localhost 5", 5), ("partial", "5", 5), ("partial-explicit", "5.5", 5.5)],
+)
+async def test_callable_explicit_annotations(store: CommandStore, kind: str, args: str, port):
+    class Handler:
+        def __call__(self, host, port):
+            return host, port
+
+    handler = Handler()
+    handler.__annotations__ = {"port": int}
+    func = handler if kind == "direct" else partial(handler, "localhost")
+    if kind == "partial-explicit":
+        func.__annotations__ = {"port": float}
+    store.register_command(Command(func, name="connect"))
+    result = await store.execute_command_with_context(f"connect {args}")
+    assert result == ("localhost", port)
+    assert type(result[1]) is type(port)
+
+
+@pytest.mark.parametrize("bound_context", [False, True])
+async def test_partial_bound_context(store: CommandStore, bound_context: bool):
+    def command(injected: CommandContext[str], port: int):
+        return injected.data, port
+
+    context = store.create_context("current")
+    if bound_context:
+        func = partial(command, injected=store.create_context("bound"))
+        args = "--port 5"
+    else:
+        func = partial(command, port=5)
+        args = ""
+    cmd = Command(func, name="connect")
+    store.register_command(cmd)
+    result = await store.execute_command(f"connect {args}", context)
+    assert result == ("bound" if bound_context else "current", 5)

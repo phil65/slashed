@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 import annotationlib
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 import inspect
 import shlex
 from typing import TYPE_CHECKING, Annotated, Any, Protocol, get_args, get_origin, get_type_hints
@@ -319,7 +320,7 @@ class Command[TContext = Any](BaseCommand):
         """
 
         # Simple wrapper - execute() handles awaitable detection
-        def wrapper(ctx: CommandContext[Any], *args: str, **kwargs: str) -> Any:
+        def wrapper(ctx: CommandContext[Any], /, *args: str, **kwargs: str) -> Any:
             return func(ctx, list(args), kwargs)
 
         # Preserve metadata for name/description inference
@@ -486,13 +487,37 @@ def _get_resolved_hints(func: Callable[..., Any]) -> dict[str, Any]:
     Returns:
         Dict mapping parameter names to resolved type hints
     """
+
+    def resolve(target: Callable[..., Any]) -> dict[str, Any]:
+        try:
+            # FORWARDREF: one name that only exists under TYPE_CHECKING must not drop all hints
+            return get_type_hints(
+                target, include_extras=True, format=annotationlib.Format.FORWARDREF
+            )
+        except TypeError, NameError:
+            return {}
+
+    hints = resolve(func)
+    if hints:
+        return hints
+
+    target = func
+    while isinstance(target, partial):
+        target = target.func
+        if hints := resolve(target):
+            break
+    if not hints and not inspect.isroutine(target) and not inspect.isclass(target):
+        hints = resolve(type(target).__call__)
+    if not hints:
+        return hints
+
     try:
-        # FORWARDREF: one name that only exists under TYPE_CHECKING must not drop all hints
-        return get_type_hints(func, include_extras=True, format=annotationlib.Format.FORWARDREF)
-    except TypeError, NameError:
-        # If resolution fails (e.g., unresolvable forward references),
-        # return empty dict - shorthand features won't work but command still runs
+        parameters = inspect.signature(
+            func, annotation_format=annotationlib.Format.FORWARDREF
+        ).parameters
+    except TypeError, NameError, ValueError:
         return {}
+    return {name: hint for name, hint in hints.items() if name in parameters or name == "return"}
 
 
 def _get_shorthand_map(func: Callable[..., Any]) -> dict[str, str]:
@@ -710,6 +735,11 @@ def _is_context_param(param_name: str, func: Callable[..., Any] | None = None) -
     Uses type hints if available, falls back to name-based detection.
     """
     if func is not None:
+        target = func
+        while isinstance(target, partial):
+            if param_name in target.keywords:
+                return False
+            target = target.func
         try:
             # FORWARDREF: a TYPE_CHECKING-only name in another annotation must not hide it
             if param_name in (hints := _get_resolved_hints(func)):
