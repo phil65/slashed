@@ -1,5 +1,6 @@
 """Multi-line command input widget with completion support."""
 
+import re
 from typing import TYPE_CHECKING, ClassVar, Literal
 
 from prompt_toolkit.document import Document
@@ -7,17 +8,49 @@ from textual.binding import Binding
 from textual.events import Key  # noqa: TC002
 from textual.widgets import TextArea
 
+from slashed.base import split_words
 from slashed.completion import CompletionContext, CompletionItem
+from slashed.exceptions import CommandError
 from slashed.textual_adapter.command_base import CommandWidgetMixin, split_current_word
 from slashed.textual_adapter.dropdown import CompletionOption
 
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from textual.reactive import Reactive
+
+
+def _is_valid(command: str) -> bool:
+    """Whether a command line can be split into words."""
+    try:
+        split_words(command)
+    except CommandError:
+        return False
+    return True
+
+
+def _count_command_lines(lines: Sequence[str]) -> int:
+    """How many lines the command takes that ``lines`` start with.
+
+    One, or those up to the end of a double quote that is open at its end. Single quotes
+    don't count: `split_words` accepts them unmatched, as apostrophes.
+    """
+    if _is_valid(lines[0]):
+        return 1
+    quoted = False
+    for count, line in enumerate(lines, 1):
+        quoted ^= re.sub(r"\\.", "", line).count('"') % 2 == 1
+        if not quoted:
+            return count
+    return len(lines)
 
 
 class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type: ignore[override]
     """Multi-line command input with completion support.
+
+    Enter runs a command in the first line (a double-quoted argument can span several
+    lines). The lines after it stay in the field.
 
     Type Parameters:
         TContext: Type of the context data available to commands via ctx.get_data()
@@ -87,6 +120,21 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
     def clear_input(self) -> None:
         """Clear all input."""
         self.clear()
+
+    def _run_command(self, *, complete_name: bool = False) -> None:
+        """Run the command the text starts with, and remove it from the text.
+
+        A command that can't be split into words stays: running it only prints the error.
+        """
+        lines = self.document.lines
+        count = _count_command_lines(lines)
+        command = "\n".join(lines[:count])[1:]  # Without the slash
+        if complete_name:
+            command = self._complete_command_name(command)
+        self._create_command_task(command)
+        if _is_valid(command):
+            end = (count, 0) if count < len(lines) else self.document.end
+            self.delete((0, 0), end)
 
     def get_cursor_screen_position(self) -> tuple[int, int]:
         """Get cursor position in screen coordinates."""
@@ -258,22 +306,16 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
                     return
                 case "enter":
                     # The first option is highlighted without the user choosing it
-                    command = self._complete_command_name(self.get_first_line()[1:])
-                    self._create_command_task(command)
-                    self.clear_input()
+                    self._run_command(complete_name=True)
                     event.prevent_default()
                     event.stop()
                     return
 
         # Handle enter for command/text submission
-        if event.key == "enter":
-            first_line = self.get_first_line()
-            if first_line.startswith("/"):
-                command = first_line[1:]  # Remove leading slash
-                self._create_command_task(command)
-                self.clear_input()
-                event.prevent_default()
-                event.stop()
+        if event.key == "enter" and self.is_command_mode:
+            self._run_command()
+            event.prevent_default()
+            event.stop()
 
     async def on_text_area_changed(self, message: TextArea.Changed) -> None:
         """Handle text changes."""
