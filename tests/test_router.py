@@ -379,3 +379,25 @@ class TestErrorHandling:
         router.set_active_context(router._routes["db"].context)
         with pytest.raises(CommandError):
             await router.execute_global("query 'SELECT 1'", output)
+
+
+@pytest.mark.parametrize("line", ["", "   "])
+async def test_blank_input_raises_command_error(
+    router: CommandRouter[GlobalContext, DbContext | FsContext], line: str
+):
+    output = _TestOutputWriter()
+    with pytest.raises(CommandError, match="Empty command"):
+        await router.execute(line, output)
+    with pytest.raises(CommandError, match="Empty command"):
+        await router.execute_global(line, output)
+
+
+@pytest.mark.parametrize("line", ["@db", "@db ", "@db   "])
+async def test_route_prefix_without_command_raises_command_error(
+    router: CommandRouter[GlobalContext, DbContext | FsContext], line: str
+):
+    output = _TestOutputWriter()
+    with pytest.raises(CommandError, match="Missing command after route prefix"):
+        await router.execute(line, output)
+    with pytest.raises(CommandError, match="Missing command after route prefix"):
+        await router.execute_routed(line, output)
