@@ -156,7 +156,9 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
             new_value = insert_completion(self.value, completion)
 
         self.logger.debug("Accepting completion: %s", new_value)
-        self.value = new_value
+        if new_value != self.value:
+            self._accepted_line = new_value
+            self.value = new_value
         self.cursor_position = len(new_value)
         self.action_hide_dropdown()
 
@@ -216,6 +218,11 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
     async def on_input_changed(self, message: Input.Changed) -> None:
         """Update completions when input changes."""
         self.logger.debug("Input changed: %s", self.value)
+        if self._accepted_line is not None:
+            accepted = self._accepted_line
+            self._accepted_line = None
+            if self.value == accepted:
+                return
 
         if self.value.startswith("/"):
             self._request_completions()

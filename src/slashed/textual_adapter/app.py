@@ -8,6 +8,7 @@ from textual.containers import Container, VerticalScroll
 from textual.widgets import Input, Label
 
 from slashed.base import OutputWriter
+from slashed.exceptions import ExitCommandError
 from slashed.log import get_logger
 from slashed.store import CommandStore
 from slashed.textual_adapter.suggester import SlashedSuggester
@@ -226,8 +227,13 @@ class SlashedApp[TContext, TResult](App[TResult]):
         """Execute a command of the command input."""
         try:
             await self.store.execute_command(command, self.context)
+        except ExitCommandError:
+            self.exit()
         except Exception as e:  # noqa: BLE001
-            self.log(f"Error: {e}")
+            try:
+                await self.context.print(f"Error: {e}")
+            except Exception:  # noqa: BLE001
+                self.log(f"Error: {e}")
 
     async def _handle_text(self, handler: Callable[[str], Awaitable[None]], text: str) -> None:
         """Pass other text of the command input to its handler."""
