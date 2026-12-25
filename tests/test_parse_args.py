@@ -1,7 +1,10 @@
 """Tests for parse_args function, especially VAR_POSITIONAL (*args) handling."""
 
+from collections.abc import Sequence
+from enum import Enum
 from functools import partial
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Any, Literal
 
 import pytest
 
@@ -642,3 +645,91 @@ async def test_partial_bound_context(store: CommandStore, bound_context: bool):
     store.register_command(cmd)
     result = await store.execute_command(f"connect {args}", context)
     assert result == ("bound" if bound_context else "current", 5)
+
+
+class _Color(Enum):
+    RED = "red"
+    BLUE = "blue"
+
+
+type _Mode = Literal["fast", "slow"]
+type _Flag = Annotated[bool, "documented"]
+type _Unresolved = Missing | int  # type: ignore[name-defined]  # noqa: F821
+
+
+@pytest.mark.parametrize(
+    ("annotation", "word", "expected"),
+    [
+        (int | str, "5", 5),
+        (int | str, "bob", "bob"),
+        (str | int, "5", "5"),
+        (int | float, "1.5", 1.5),
+        (int | float, "2", 2),
+        (int | bool | None, "yes", True),
+        (Annotated[int | float, "doc"] | None, "1.5", 1.5),
+        (Literal["fast", "slow"], "slow", "slow"),
+        (Literal["fast"] | None, "fast", "fast"),
+        (Literal["auto"] | int, "3", 3),
+        (Literal[1, 2, "2"], "2", 2),
+        (Literal[True, "auto"], "true", True),
+        (Literal[_Color.RED], "red", _Color.RED),
+        (_Mode, "slow", "slow"),
+        (_Flag | None, "no", False),
+        (_Unresolved, "5", "5"),
+        (list[str], "src", ["src"]),
+        (list[str] | None, "src", ["src"]),
+        (list[int], "3", [3]),
+        (list, "src", ["src"]),
+        (Sequence[Path | int], "3", ["3"]),
+        (tuple[int, ...], "3", (3,)),
+        (set[str], "a", {"a"}),
+        (frozenset[Literal["a", "b"]], "a", {"a"}),
+        # A collection only if nothing else takes the word
+        (list[str] | str, "x", "x"),
+        (list[int] | int, "3", 3),
+        (tuple[int, str], "3", "3"),
+        # Other types get the text
+        (Path, "a/b", "a/b"),
+        (dict[str, int], "a", "a"),
+        (Any, "5", "5"),
+    ],
+)
+async def test_word_is_converted_to_the_annotated_type(
+    context: CommandContext, annotation: Any, word: str, expected: object
+):
+    def func(value): ...
+
+    func.__annotations__ = {"value": annotation}
+    for args, kwargs in (([word], {}), ([], {"value": word})):
+        call_args, call_kwargs = parse_args(func, context, args, kwargs)
+        [value] = [*call_args, *call_kwargs.values()]
+        assert value == expected
+        assert type(value) is type(expected) or isinstance(value, frozenset)
+
+
+@pytest.mark.parametrize(
+    ("annotation", "message"),
+    [
+        (Literal["fast", "slow"], r"Invalid value 'x' .* expected one of \['fast', 'slow'\]"),
+        (Literal[1, True] | None, r"expected one of \['1', 'true'\]"),
+        (int | float, "Cannot convert 'x' to int | float for parameter 'value'"),
+        (int | None, "Cannot convert 'x' to int for parameter 'value': invalid literal"),
+        (list[int], "Cannot convert 'x' to int for parameter 'value'"),
+    ],
+)
+async def test_word_which_does_not_fit_the_annotated_type(
+    context: CommandContext, annotation: Any, message: str
+):
+    def func(value): ...
+
+    func.__annotations__ = {"value": annotation}
+    with pytest.raises(CommandError, match=message):
+        parse_args(func, context, ["x"], {})
+
+
+async def test_flag_with_an_aliased_bool(store: CommandStore):
+    def command(*, dry_run: _Flag | None = None):
+        return dry_run
+
+    store.register_command(Command(command))
+    assert await store.execute_command_with_context("command --dry-run") is True
