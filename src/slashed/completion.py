@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import re
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from slashed.log import get_logger
@@ -18,6 +19,9 @@ if TYPE_CHECKING:
 TCommandData = TypeVar("TCommandData", default=Any)
 
 logger = get_logger(__name__)
+
+# What a value may start with: `--name=`, then an opening quote
+_VALUE_START = re.compile(r"""(?:--[^\s=]+=)?["']?""")
 
 
 @dataclass
@@ -91,6 +95,8 @@ class CompletionContext[TCommandData]:
         text = self._document.text.lstrip()
         # WORD: up to whitespace, so that `--fl`, `$VA`, `src/ma` and `feature-o` stay whole
         word = self._document.get_word_before_cursor(WORD=True)
+        if start := _VALUE_START.match(word):
+            word = word[start.end() :]
 
         if not text.startswith("/"):
             self._command_name = None
@@ -124,7 +130,10 @@ class CompletionContext[TCommandData]:
 
     @property
     def current_word(self) -> str:
-        """Get word being completed (everything after the last whitespace)."""
+        """Get word being completed.
+
+        Everything after the last whitespace, without `--name=` and an opening quote.
+        """
         return self._current_word
 
     @property

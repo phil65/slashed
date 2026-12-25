@@ -37,6 +37,18 @@ def test_current_word_ends_at_whitespace(line: str, word: str):
     assert CompletionContext[Any](Document(line.format(word))).current_word == word
 
 
+@pytest.mark.parametrize("start", ["--env=", '"', "'", '--env="', "a --env=", "--env "])
+async def test_value_after_an_option_name_or_quote(start: str):
+    from slashed.prompt_toolkit_completer import PromptToolkitCompleter
+
+    completer = ChoiceCompleter(["staging", "prod"])
+    store = CommandStore(commands=[Command(lambda: None, name="deploy", completer=completer)])
+    completions = PromptToolkitCompleter[Any](store).get_completions_async(
+        Document(f"/deploy {start}sta"), complete_event=None
+    )
+    assert [(c.text, c.start_position) async for c in completions] == [("staging", -3)]
+
+
 async def test_completers_match_words_with_punctuation(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("ZZ_SLASHED", "1")
     assert await _texts(KeywordCompleter({"verbose": "", "level": ""}), "/c --ver") == ["--verbose"]
