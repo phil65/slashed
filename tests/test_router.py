@@ -8,6 +8,7 @@ import pytest
 
 from slashed.base import CommandContext, OutputWriter
 from slashed.commands import SlashedCommand
+from slashed.completers import CallbackCompleter
 from slashed.completion import CompletionContext
 from slashed.exceptions import CommandError
 from slashed.router import CommandRouter
@@ -298,6 +299,47 @@ class TestCompletion:
 
         completions = [item async for item in router.get_completions(context)]
         assert any(c.text == "test" for c in completions)
+
+
+async def test_argument_completion(router: CommandRouter[GlobalContext, DbContext | FsContext]):
+    """After its name, a command's completer is asked, with the context it would run with."""
+    pytest.importorskip("prompt_toolkit")
+    from prompt_toolkit.document import Document
+
+    def complete(context: CompletionContext[Any]) -> list[str]:
+        env = type(context.command_context.data).__name__
+        found = [f"{context.command_name}-{context.arg_position}-{env}", "@home", "users"]
+        return [text for text in found if text.startswith(context.current_word)]
+
+    completer = CallbackCompleter(complete)
+    for name in ("open", "open-all", "select"):
+        router.commands.add_command(name, lambda: None, completer=completer)
+    router.add_route("db2", DbContext("test:///db2", 30), allowed_commands={"open", "select"})
+    router.add_route("all", FsContext("/data"))
+
+    async def texts(line: str, cursor: int | None = None) -> list[str]:
+        document = Document(line, cursor_position=cursor)
+        context = CompletionContext[Any](document, router.commands.create_context(None))
+        return [item.text async for item in router.get_completions(context)]
+
+    assert await texts("@db2 ") == ["open", "select"]
+    assert await texts("@db2 open") == ["open"]
+    assert await texts("@db2 open ") == ["open-0-DbContext", "@home", "users"]
+    assert await texts("@db2 open us") == ["users"]
+    assert await texts("@db2 open us", cursor=8) == ["open"]
+    assert await texts("@db2  open users ") == ["open-1-DbContext", "@home", "users"]
+    assert await texts("@db2 open @h") == ["@home"]
+    assert await texts("@all open-all ") == ["open-all-0-FsContext", "@home", "users"]
+    assert await texts("open-all ") == ["open-all-0-GlobalContext", "@home", "users"]
+    assert await texts("open-") == ["open-all"]
+    # Commands the router doesn't run
+    assert await texts("@db2 open-all ") == []
+    assert await texts("@unknown open ") == []
+    assert await texts("select ") == []
+    assert await texts("missing ") == []
+    with router.temporary_context(router._routes["db2"].context):
+        assert await texts("select us") == ["users"]
+        assert await texts("select ") == ["select-0-DbContext", "@home", "users"]
 
 
 class TestErrorHandling:
