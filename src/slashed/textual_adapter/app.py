@@ -1,5 +1,6 @@
 """Textual suggester adapter for Slashed."""
 
+from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from textual.app import App
@@ -208,13 +209,9 @@ class SlashedApp[TContext, TResult](App[TResult]):
         value = input_widget.value
 
         if value.startswith("/"):
-            # Execute command
-            cmd = value[1:]
-            try:
-                await self.store.execute_command(cmd, self.context)
-            except Exception as e:  # noqa: BLE001
-                self.log(f"Error: {e}")
+            # In a worker: the app handles no other message until this method returns
             input_widget.value = ""
+            self.run_worker(partial(self._execute_command, value[1:]), group="slashed-command")
             return
 
         # For non-command input, call handler only if registered
@@ -222,5 +219,16 @@ class SlashedApp[TContext, TResult](App[TResult]):
         if input_widget.id in handlers:
             handler_name = handlers[input_widget.id]
             handler = getattr(self, handler_name)
-            await handler(value)
             input_widget.value = ""
+            self.run_worker(partial(self._handle_text, handler, value), group="slashed-command")
+
+    async def _execute_command(self, command: str) -> None:
+        """Execute a command of the command input."""
+        try:
+            await self.store.execute_command(command, self.context)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"Error: {e}")
+
+    async def _handle_text(self, handler: Callable[[str], Awaitable[None]], text: str) -> None:
+        """Pass other text of the command input to its handler."""
+        await handler(text)
