@@ -295,22 +295,9 @@ class CommandRouter[TGlobalContext, TRouteContext]:
             msg = "Missing route prefix"
             raise CommandError(msg)
 
-        parsed = self._parse_route_internal(command)
-        if isinstance(parsed.context, type(self.global_context)):
-            msg = "Unexpected global context for routed command"
-            raise RuntimeError(msg)  # noqa: TRY004
-
-        # We know it's TRouteContext at this point
-        context = parsed.context
-        if not isinstance(context, type(self._routes[next(iter(self._routes))].context)):
-            msg = "Invalid context type for routed command"
-            raise RuntimeError(msg)  # noqa: TRY004
-
-        return ParsedRoute[TRouteContext](
-            context=context,
-            command=parsed.command,
-            route=parsed.route,  # type: ignore  # We know it's the right type
-        )
+        # With a prefix, the context is always that of the route
+        parsed: ParsedRoute[Any] = self._parse_route_internal(command)
+        return parsed
 
     async def execute(
         self,
