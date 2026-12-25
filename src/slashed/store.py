@@ -411,7 +411,9 @@ class CommandStore:
             if not command:
                 msg = f"Unknown command: {words[0]}"
                 raise CommandError(msg)  # noqa: TRY301
-            if not command.raw_args and "--help" in words[1:] and not _takes_help(command):
+            arg_words = words[1:]
+            flag_words = arg_words[: arg_words.index("--")] if "--" in arg_words else arg_words
+            if not command.raw_args and "--help" in flag_words and not _takes_help(command):
                 # Also a bare `--help` (it takes no value): show the help, don't run.
                 result = None
                 await ctx.print(_format_help(command))

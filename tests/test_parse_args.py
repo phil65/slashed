@@ -733,3 +733,37 @@ async def test_flag_with_an_aliased_bool(store: CommandStore):
 
     store.register_command(Command(command))
     assert await store.execute_command_with_context("command --dry-run") is True
+
+
+@pytest.mark.parametrize(
+    ("line", "args", "kwargs"),
+    [
+        ("say -- --hello", ["--hello"], {}),
+        ("say hi -- --there x", ["hi", "--there", "x"], {}),
+        ("say --flag 1 -- --other -v --", ["--other", "-v", "--"], {"flag": "1"}),
+        ("say --", [], {}),
+    ],
+)
+def test_double_dash_ends_flag_parsing(line: str, args: list[str], kwargs: dict[str, str]):
+    parsed = parse_command(line)
+    assert parsed.args.args == args
+    assert parsed.args.kwargs == kwargs
+
+
+async def test_double_dash_passes_flag_like_words_and_help_positionally(store: CommandStore):
+    async def say(
+        ctx: CommandContext[Any], text: str = "", *more: str
+    ) -> tuple[str, tuple[str, ...]]:
+        return text, more
+
+    store.register_command(Command(say))
+    assert await store.execute_command_with_context("say -- --hello") == ("--hello", ())
+    assert await store.execute_command_with_context("say hi -- --there x") == (
+        "hi",
+        ("--there", "x"),
+    )
+    assert await store.execute_command_with_context("say -- --help") == ("--help", ())
+    result = await store.execute_shell_with_context("say -- --hello --there")
+    assert result.exit_code == 0
+    assert "--hello" in result.stdout
+    assert "--there" in result.stdout
