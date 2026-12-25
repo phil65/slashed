@@ -96,7 +96,11 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
         if not parts or (len(parts) == 1 and not self.value.endswith(" ")):
             text = completion_context.current_word.lstrip("/")
             self.logger.debug("Command completion for: %r", text)
-            matches = [cmd for cmd in self.store.list_commands() if cmd.name.startswith(text)]
+            matches = [
+                cmd
+                for cmd in self.store.list_commands(ctx=self.context)
+                if cmd.name.startswith(text)
+            ]
             return [
                 CompletionItem(text=cmd.name, metadata=cmd.description, kind="command")
                 for cmd in matches
@@ -109,7 +113,11 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
                 # Special case for help command - filter by current argument
                 _, arg = split_current_word(self.value)
                 self.logger.debug("Help completion for arg: %r", arg)
-                matches = [cmd for cmd in self.store.list_commands() if cmd.name.startswith(arg)]
+                matches = [
+                    cmd
+                    for cmd in self.store.list_commands(ctx=self.context)
+                    if cmd.name.startswith(arg)
+                ]
                 return [
                     CompletionItem(
                         text=cmd.name,

@@ -154,7 +154,11 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
         if not parts or (len(parts) == 1 and not first_line.endswith(" ")):
             text = completion_context.current_word.lstrip("/")
             self.logger.debug("Command completion for: %r", text)
-            matches = [cmd for cmd in self.store.list_commands() if cmd.name.startswith(text)]
+            matches = [
+                cmd
+                for cmd in self.store.list_commands(ctx=self.context)
+                if cmd.name.startswith(text)
+            ]
             return [
                 CompletionItem(text=cmd.name, metadata=cmd.description, kind="command")
                 for cmd in matches
@@ -168,7 +172,9 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
                 _, current_arg = split_current_word(first_line)
                 self.logger.debug("Help completion filtering with arg: %r", current_arg)
                 matches = [
-                    cmd for cmd in self.store.list_commands() if cmd.name.startswith(current_arg)
+                    cmd
+                    for cmd in self.store.list_commands(ctx=self.context)
+                    if cmd.name.startswith(current_arg)
                 ]
                 return [
                     CompletionItem(

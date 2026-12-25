@@ -411,7 +411,11 @@ class CommandRouter[TGlobalContext, TRouteContext]:
                 route_name = parts[0][1:]
                 if route_name in self._routes:
                     route = self._routes[route_name]
-                    for cmd in self.commands.list_commands():
+                    output = (
+                        context.command_context.output if context.has_command_context() else None
+                    )
+                    route_ctx = self.commands.create_context(route.context, output_writer=output)
+                    for cmd in self.commands.list_commands(ctx=route_ctx):
                         if route.can_execute(cmd.name) and cmd.name.startswith(word):
                             yield CompletionItem(
                                 text=cmd.name,
@@ -419,7 +423,11 @@ class CommandRouter[TGlobalContext, TRouteContext]:
                                 kind="command",
                             )
             else:
-                for cmd in self.commands.list_commands():
+                output = context.command_context.output if context.has_command_context() else None
+                active_ctx = self.commands.create_context(
+                    self._active_context or self.global_context, output_writer=output
+                )
+                for cmd in self.commands.list_commands(ctx=active_ctx):
                     # In global context, only show commands not restricted to routes
                     if cmd.name.startswith(word) and not any(
                         route.allowed_commands and cmd.name in route.allowed_commands

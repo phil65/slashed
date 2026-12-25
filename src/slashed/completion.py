@@ -254,7 +254,12 @@ class CommandCompleter:
         logger.debug("Getting completions for command %s", context.command_name)
         if not context.command_name:
             word = context.current_word.lstrip("/")  # Remove slash for matching
-            matching_commands = [name for name in self._commands if name.startswith(word)]
+            cmd_ctx = context.command_context if context.has_command_context() else None
+            matching_commands = [
+                name
+                for name, cmd in self._commands.items()
+                if name.startswith(word) and (cmd_ctx is None or cmd.is_visible(cmd_ctx))
+            ]
 
             # If exactly one match, complete it
             if len(matching_commands) == 1:
