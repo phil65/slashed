@@ -20,8 +20,64 @@ TCommandData = TypeVar("TCommandData", default=Any)
 
 logger = get_logger(__name__)
 
-# What a value may start with: `--name=`, then an opening quote
-_VALUE_START = re.compile(r"""(?:--[^\s=]+=)?["']?""")
+_OPTION_START = re.compile(r"--[^\s=]+=")
+
+
+@dataclass(frozen=True, slots=True)
+class TypedWord:
+    """A word of a line which is being typed."""
+
+    start: int
+    """Where the value starts in the line: after `--name=`, at an opening quote"""
+
+    value: str
+    """The value, without quotes"""
+
+    text: str
+    """The whole word, without quotes"""
+
+
+def split_typed_line(line: str) -> list[TypedWord]:
+    """Split a line which may end inside a word or a quoted string.
+
+    Quotes and backslashes group words as in `split_words`, but nothing is an error. After
+    whitespace, the last word is an empty one.
+    """
+    words: list[TypedWord] = []
+    pos = 0
+    while True:
+        while pos < len(line) and line[pos].isspace():
+            pos += 1
+        option = match.group() if (match := _OPTION_START.match(line, pos)) else ""
+        pos += len(option)
+        start = pos
+        value, quote = "", ""
+        while pos < len(line) and (quote or not line[pos].isspace()):
+            char, following = line[pos], line[pos + 1 : pos + 2]
+            if char == quote:
+                quote = ""
+            elif not quote and (
+                # A single one inside a word is an apostrophe, as in `don't`
+                char == '"' or (char == "'" and (pos == start or "'" in line[pos + 1 :]))
+            ):
+                quote = char
+            elif char == "\\" and quote != "'" and _is_escaped(following, quote):
+                value += following
+                pos += 1
+            else:
+                value += char
+            pos += 1
+        words.append(TypedWord(start, value, option + value))
+        if pos >= len(line):
+            return words
+
+
+def _is_escaped(char: str, quote: str) -> bool:
+    r"""Whether a backslash before a character is an escape.
+
+    Outside of quotes it always is for the command, but `C:\Us` is meant as a path.
+    """
+    return char != "" and (char in '"\\' or (not quote and (char == "'" or char.isspace())))
 
 
 @dataclass
@@ -42,6 +98,23 @@ class CompletionItem:
 
     sort_text: str | None = None
     """Optional text to use for sorting (defaults to text)"""
+
+    quote: bool = True
+    """Whether to insert the text as one argument, in quotes if it needs them. If False, it
+    is inserted as it is, for example for several arguments at once."""
+
+
+def insert_completion(line: str, item: CompletionItem) -> str:
+    """Replace the value which is being typed at the end of a line with a completion."""
+    start = split_typed_line(line)[-1].start
+    text, quote = item.text, line[start : start + 1]
+    if item.quote:
+        if quote == "'" and "'" not in text:
+            text = f"'{text}'"
+        elif quote in ("'", '"') or not text or re.search(r"""[\s"'\\]""", text):
+            # Not single quotes: with an apostrophe before them, they don't group words
+            text = '"' + re.sub(r'(["\\])', r"\\\1", text) + '"'
+    return line[:start] + text
 
 
 class CompletionContext[TCommandData]:
@@ -93,10 +166,9 @@ class CompletionContext[TCommandData]:
     def _parse_document(self) -> None:
         """Parse document into command and arguments."""
         text = self._document.text.lstrip()
-        # WORD: up to whitespace, so that `--fl`, `$VA`, `src/ma` and `feature-o` stay whole
-        word = self._document.get_word_before_cursor(WORD=True)
-        if start := _VALUE_START.match(word):
-            word = word[start.end() :]
+        before = self._document.text[: self._document.cursor_position].lstrip()
+        words = split_typed_line(before)
+        word = words[-1].value
 
         if not text.startswith("/"):
             self._command_name = None
@@ -105,16 +177,15 @@ class CompletionContext[TCommandData]:
             self._arg_position = 0
             return
 
-        parts = text[1:].split()
+        parts = [part.text for part in split_typed_line(text[1:])]
+        if not parts[-1]:  # Nothing after the last space
+            parts.pop()
         self._command_name = parts[0] if parts else None
         self._args = parts[1:]
         self._current_word = word
         # Index (in `command_args`) of the argument under the cursor: a word being
         # typed counts, after whitespace the next argument starts.
-        before = self._document.text[: self._document.cursor_position].lstrip()
-        words = before.split()
-        typing = bool(before) and not before[-1].isspace()
-        self._arg_position = max(len(words) - (2 if typing else 1), 0)
+        self._arg_position = max(len(words) - 2, 0)
         logger.debug(
             "Parsed command %s with args %s. Current word: %s (position %d)",
             self._command_name,
@@ -132,7 +203,7 @@ class CompletionContext[TCommandData]:
     def current_word(self) -> str:
         """Get word being completed.
 
-        Everything after the last whitespace, without `--name=` and an opening quote.
+        Everything after the last whitespace outside of quotes, without `--name=` and quotes.
         """
         return self._current_word
 

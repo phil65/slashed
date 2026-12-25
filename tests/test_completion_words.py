@@ -1,10 +1,12 @@
 """Completion of the word under the cursor, with real prompt_toolkit documents."""
 
+import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from slashed import Command, CommandRouter, CommandStore
+from slashed.base import split_words
 from slashed.completers import (
     ChoiceCompleter,
     EnvVarCompleter,
@@ -12,7 +14,7 @@ from slashed.completers import (
     MultiValueCompleter,
     PathCompleter,
 )
-from slashed.completion import CompletionContext
+from slashed.completion import CompletionContext, CompletionItem, insert_completion
 
 
 if TYPE_CHECKING:
@@ -46,7 +48,71 @@ async def test_value_after_an_option_name_or_quote(start: str):
     completions = PromptToolkitCompleter[Any](store).get_completions_async(
         Document(f"/deploy {start}sta"), complete_event=None
     )
-    assert [(c.text, c.start_position) async for c in completions] == [("staging", -3)]
+    [completion] = [c async for c in completions]
+    quote = start[-1] if start[-1] in "\"'" else ""
+    assert completion.text == f"{quote}staging{quote}"
+    assert completion.start_position == -len(f"{quote}sta")
+    assert completion.display_text == "staging"
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("My", '"My Notes.md"'),
+        ('"My No', '"My Notes.md"'),
+        ("'My No", "'My Notes.md'"),
+        (r"My\ No", '"My Notes.md"'),
+        ('My" No', '"My Notes.md"'),
+        ('"My No"', '"My Notes.md"'),
+        ("--file=My", '--file="My Notes.md"'),
+        ('"My Dir/"no', '"My Dir/notes"'),
+        ("it's", '"it\'s"'),
+        ("'it", '"it\'s"'),
+        ("don't My", 'don\'t "My Notes.md"'),
+        ("a 'b c' it", "a 'b c' \"it's\""),
+        ("say", r'"say \"hi\""'),
+        (r"C:\Us", r'"C:\\Users"'),
+        ('"C:\\Us', r'"C:\\Users"'),
+        ("$HO", "$HOME"),
+        ("~/f", "~/file"),
+        ("--po", "--port 80"),
+    ],
+)
+async def test_accepted_values_stay_one_argument(typed: str, expected: str):
+    """A value is quoted if it needs quotes, and replaces the whole word with its quotes."""
+    names = ["My Notes.md", "My Dir/notes", "it's", 'say "hi"', r"C:\Users", "$HOME", "~/file"]
+    items = [*map(CompletionItem, names), CompletionItem("--port 80", quote=False)]
+
+    def complete(context: CompletionContext[Any]) -> list[CompletionItem]:
+        return [item for item in items if item.text.startswith(context.current_word)]
+
+    context = CompletionContext[Any](Document(f"/open {typed}"))
+    item = complete(context)[0]
+    line = insert_completion(f"/open {typed}", item)
+    assert line == f"/open {expected}"
+    if item.quote:
+        assert split_words(line)[-1].removeprefix("--file=") == item.text
+        # Completing it again changes nothing
+        assert CompletionContext[Any](Document(line)).current_word == item.text
+
+
+@pytest.mark.parametrize(
+    ("line", "args", "position"),
+    [
+        ("/cmd", [], 0),
+        ("/cmd ", [], 0),
+        ('/cmd "a b" c', ["a b", "c"], 1),
+        ('/cmd "a b', ["a b"], 0),
+        ("/cmd a\\ b ", ["a b"], 1),
+        ("/cmd --env='a b", ["--env=a b"], 0),
+        ("/cmd don't do", ["don't", "do"], 1),
+    ],
+)
+def test_quotes_group_the_arguments(line: str, args: list[str], position: int):
+    context = CompletionContext[Any](Document(line))
+    assert context.command_name == "cmd"
+    assert context.command_args == args
+    assert context.arg_position == position
 
 
 async def test_completers_match_words_with_punctuation(monkeypatch: pytest.MonkeyPatch):
@@ -66,6 +132,43 @@ async def test_path_completer_looks_into_subdirectories(tmp_path: pathlib.Path):
     main, util = (str(completer.base_path / "src" / name) for name in ("main.py", "util.py"))
     assert await _texts(completer, "/open src/ma") == [main]
     assert sorted(await _texts(completer, "/open src/")) == [main, util]
+
+
+async def test_path_completer_treats_a_name_as_the_start_of_names(tmp_path: pathlib.Path):
+    for name in ("run", "run.log", ".hidden", "other"):
+        (tmp_path / name).write_text("")
+    for name in ("src", "src2"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "src" / "main.py").write_text("")
+    (tmp_path / "src" / ".env").write_text("")
+    completer = PathCompleter(base_path=tmp_path)
+
+    async def names(word: str) -> list[str]:
+        context = CompletionContext[Any](Document(f"/open {word}"))
+        items = [item async for item in completer.get_completions(context)]
+        return sorted(item.display.replace(os.sep, "/") for item in items if item.display)
+
+    assert await names("run") == ["run", "run.log"]
+    assert await names("src") == ["src", "src2"]
+    assert await names("src/") == ["src/main.py"]
+    assert await names(".hi") == [".hidden"]
+    assert await names("src/.e") == ["src/.env"]
+    assert await names("src/.") == ["src/.env", "src/main.py"]
+    assert await names(".") == [".hidden", "other", "run", "run.log", "src", "src2"]
+    assert await names("") == ["other", "run", "run.log", "src", "src2"]
+    assert await names("src/..") == await names("src/../") == await names("")
+    assert await names(f"'{tmp_path}/ru") == ["run", "run.log"]
+
+
+async def test_path_completer_matches_the_name_of_a_symlink(tmp_path: pathlib.Path):
+    (tmp_path / "releases" / "5").mkdir(parents=True)
+    try:
+        (tmp_path / "current").symlink_to(tmp_path / "releases" / "5", target_is_directory=True)
+    except OSError:
+        pytest.skip("no permission to create symlinks")
+    context = CompletionContext[Any](Document("/open current"))
+    completer = PathCompleter(base_path=tmp_path)
+    assert [item.display async for item in completer.get_completions(context)] == ["current"]
 
 
 async def test_router_completes_a_partial_route():

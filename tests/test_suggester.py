@@ -55,6 +55,14 @@ async def test_keeps_the_typed_arguments():
     assert await _suggest(suggester, "/greet README.md ") == "/greet README.md last"
 
 
+async def test_offers_no_text_that_needs_quotes_before_it():
+    """A suggestion is shown after the typed text, it can't add an opening quote."""
+    suggester = _suggester(ChoiceCompleter(["My File", "MyFile"]))
+    assert await _suggest(suggester, "/greet My") == "/greet MyFile"
+    assert await _suggest(suggester, '/greet "My ') == '/greet "My File"'
+    assert await _suggest(suggester, "/greet My ") == '/greet My "My File"'
+
+
 async def test_case_sensitive():
     suggester = _suggester(ChoiceCompleter(["World"]), case_sensitive=True)
     assert await _suggest(suggester, "/greet w") is None

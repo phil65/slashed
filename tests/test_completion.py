@@ -45,6 +45,7 @@ async def test_multi_value_completer(mock_document):
 
     # Test single value completion
     mock_document.text = "te"
+    mock_document.cursor_position = 2
     mock_document.get_word_before_cursor.return_value = "te"
     context = CompletionContext[Any](document=mock_document)
 
@@ -58,6 +59,7 @@ async def test_multi_value_completer(mock_document):
 
     # Test completion with existing value
     mock_document.text = "value1,te"
+    mock_document.cursor_position = 9
     mock_document.get_word_before_cursor.return_value = "value1,te"
     context = CompletionContext[Any](document=mock_document)
 
@@ -77,6 +79,7 @@ async def test_keyword_completer(mock_document):
 
     # Test keyword completion
     mock_document.text = "--"
+    mock_document.cursor_position = 2
     mock_document.get_word_before_cursor.return_value = "--"
     context = CompletionContext[Any](document=mock_document)
 
@@ -87,6 +90,7 @@ async def test_keyword_completer(mock_document):
 
     # Test value completion
     mock_document.text = "--param1 t"
+    mock_document.cursor_position = 10
     mock_document.get_word_before_cursor.return_value = "t"
     context = CompletionContext[Any](document=mock_document)
     context._args = ["--param1", "t"]

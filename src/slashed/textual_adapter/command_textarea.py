@@ -9,7 +9,7 @@ from textual.events import Key  # noqa: TC002
 from textual.widgets import TextArea
 
 from slashed.base import split_words
-from slashed.completion import CompletionContext, CompletionItem
+from slashed.completion import CompletionContext, CompletionItem, insert_completion
 from slashed.exceptions import CommandError
 from slashed.textual_adapter.command_base import CommandWidgetMixin, split_current_word
 from slashed.textual_adapter.dropdown import CompletionOption
@@ -184,13 +184,7 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
             if completer := command.get_completer():
                 self.logger.debug("Found completer for command: %s", command_name)
 
-                # Create a new document for just the argument part
-                _, arg_text = split_current_word(first_line)
-                arg_document = Document(text=arg_text, cursor_position=len(arg_text))
-                arg_context = CompletionContext(document=arg_document, command_context=self.context)
-
-                self.logger.debug("Getting completions for argument: %r", arg_text)
-                completions = [i async for i in completer.get_completions(arg_context)]
+                completions = [i async for i in completer.get_completions(completion_context)]
                 self.logger.debug("Got %d completions", len(completions))
                 return completions
 
@@ -262,8 +256,7 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
             new_line = f"/{completion.text}"
         else:
             # Argument completion - replace the word being typed, keep the rest
-            start, _ = split_current_word(first_line)
-            new_line = f"{start}{completion.text}"
+            new_line = insert_completion(first_line, completion)
 
         # Replace first line while keeping rest of content
         lines = self.text.splitlines()

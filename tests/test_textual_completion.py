@@ -4,7 +4,14 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from slashed import ChoiceCompleter, Command, CommandContext, PathCompleter
+from slashed import (
+    CallbackCompleter,
+    ChoiceCompleter,
+    Command,
+    CommandContext,
+    KeywordCompleter,
+    PathCompleter,
+)
 
 
 if TYPE_CHECKING:
@@ -12,7 +19,7 @@ if TYPE_CHECKING:
 
     from textual.pilot import Pilot
 
-    from slashed import CompletionProvider
+    from slashed import CompletionContext, CompletionProvider
     from slashed.textual_adapter import CommandInput, CommandTextArea
 
 
@@ -157,6 +164,50 @@ async def test_tab_keeps_the_rest_of_the_line(widget: str):
         await _type(pilot, '/copy-env "a  b" sta')
         await _press(pilot, "tab")
         assert app.text == '/copy-env "a  b" staging'
+
+
+async def test_tab_inserts_one_argument(widget: str, tmp_path: pathlib.Path):
+    (tmp_path / "My Dir").mkdir()
+    (tmp_path / "My Dir" / "a b.md").write_text("")
+    path = PathCompleter(base_path=tmp_path)
+    app = _App(widget, {"open": path, "set": ChoiceCompleter(["low", "high"])})
+    async with app.run_test() as pilot:
+        await _type(pilot, "/open My")
+        await _press(pilot, "tab")
+        await _type(pilot, "a")  # Inside of the directory, after the closing quote
+        await _press(pilot, "tab", "enter")
+        assert app.calls == [("open", str(path.base_path / "My Dir" / "a b.md"))]
+        await _type(pilot, "/set --level=lo")
+        await _press(pilot, "tab")
+        assert app.text == "/set --level=low"
+
+
+async def test_completers_see_the_whole_line(widget: str):
+    def complete(context: CompletionContext[Any]) -> list[str]:
+        return [f"{context.command_name}-{context.arg_position}-{context.command_args[0]}"]
+
+    app = _App(
+        widget,
+        {
+            "copy": CallbackCompleter(complete),
+            "set": KeywordCompleter({"level": "Level"}, ChoiceCompleter(["low", "high"])),
+        },
+    )
+    async with app.run_test() as pilot:
+        await _type(pilot, "/copy prod ")
+        await _press(pilot, "tab", "enter")
+        await _type(pilot, "/set --level lo")
+        await _press(pilot, "tab")
+        assert app.calls == [("copy", "prod", "copy-1-prod")]
+        assert app.text == "/set --level low"
+
+
+async def test_completion_with_the_cursor_inside_the_line():
+    app = _App("CommandInput", {"copy": ChoiceCompleter(["prod", "staging"])})
+    async with app.run_test() as pilot:
+        await _type(pilot, "/copy prod sta")
+        await _press(pilot, *["left"] * 4, "u", "tab")
+        assert app.text == "/copy produ staging"
 
 
 CODE = "def f():\n    pass\n"

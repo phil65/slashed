@@ -75,9 +75,15 @@ class PathCompleter(CompletionProvider):
         context: CompletionContext[Any],
     ) -> AsyncIterator[CompletionItem]:
         """Get path completions."""
-        word = context.current_word or "."
+        word = context.current_word
+        name = word.replace(os.sep, "/").rpartition("/")[2]
+        # Like in a shell, also if there is a directory `src`: `src/` asks for its content,
+        # `src` is the start of a name
+        lists_content = name in ("", ".", "..") or (self.expanduser and word == name == "~")
+        show_hidden = self.show_hidden or (name.startswith(".") and name != "..")
 
         try:
+            relative = False
             # Handle absolute paths
             if UPath(word).is_absolute():
                 path = UPath(word)
@@ -88,20 +94,18 @@ class PathCompleter(CompletionProvider):
             else:
                 # If base_path is set, resolve relative to it
                 base = self.base_path or UPath.cwd()
-                path = (base / word).resolve()
+                path = base / word
+                relative = True
 
-            # If path doesn't exist, use its parent for listing
-            if not path.exists():
-                completion_dir = path.parent
-                prefix = path.name
-            else:
-                completion_dir = path
-                prefix = ""
+            completion_dir = path if lists_content else path.parent
+            prefix = "" if lists_content else path.name
+            if relative:  # Not before: a symlink has another name than its target
+                completion_dir = completion_dir.resolve()
 
             # List directory contents
             for entry in completion_dir.iterdir():
                 # Skip hidden unless enabled
-                if not self.show_hidden and entry.name.startswith("."):
+                if not show_hidden and entry.name.startswith("."):
                     continue
 
                 # Skip if doesn't match prefix

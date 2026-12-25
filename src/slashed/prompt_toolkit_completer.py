@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from prompt_toolkit.completion import Completer, Completion
 
 from slashed import CompletionContext
+from slashed.completion import insert_completion, split_typed_line
 from slashed.log import get_logger
 from slashed.store import CommandStore
 from slashed.utils import get_first_line
@@ -71,13 +72,15 @@ class PromptToolkitCompleter[TContextData = Any](Completer):
                     completer := command.get_completer()
                 ):
                     current_word = completion_context.current_word
+                    line = document.text_before_cursor
+                    start = split_typed_line(line)[-1].start
                     async for item in completer.get_completions(completion_context):
                         if current_word and not item.text.startswith(current_word):
                             continue
-                        start_pos = -len(current_word) if current_word else 0
                         yield Completion(
-                            item.text,
-                            start_position=start_pos,
+                            insert_completion(line, item)[start:],
+                            start_position=start - len(line),
+                            display=item.text,
                             display_meta=get_first_line(item.metadata),
                         )
                     return

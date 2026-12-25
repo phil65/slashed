@@ -8,7 +8,7 @@ from textual.binding import Binding
 from textual.events import Key  # noqa: TC002
 from textual.widgets import Input
 
-from slashed.completion import CompletionContext, CompletionItem
+from slashed.completion import CompletionContext, CompletionItem, insert_completion
 from slashed.textual_adapter.command_base import CommandWidgetMixin, split_current_word
 from slashed.textual_adapter.dropdown import CompletionOption
 
@@ -86,7 +86,8 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
         return self.cursor_screen_offset
 
     async def _get_completions(self) -> list[CompletionItem]:
-        document = Document(text=self.value, cursor_position=self.cursor_position)
+        # A completion replaces the last word, wherever the cursor is
+        document = Document(text=self.value, cursor_position=len(self.value))
         completion_context = CompletionContext(document=document, command_context=self.context)
 
         parts = self.value[1:].split()
@@ -123,13 +124,7 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
             if completer := command.get_completer():
                 self.logger.debug("Found completer for command: %s", command_name)
 
-                # Create a new document for just the argument part
-                _, arg_text = split_current_word(self.value)
-                arg_document = Document(text=arg_text, cursor_position=len(arg_text))
-                arg_context = CompletionContext(document=arg_document, command_context=self.context)
-
-                self.logger.debug("Getting completions for argument: %r", arg_text)
-                completions = [i async for i in completer.get_completions(arg_context)]
+                completions = [i async for i in completer.get_completions(completion_context)]
                 self.logger.debug("Got %d completions", len(completions))
                 return completions
 
@@ -200,8 +195,7 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
             new_value = f"/{completion.text}"
         else:
             # Argument completion - replace the word being typed, keep the rest
-            start, _ = split_current_word(self.value)
-            new_value = f"{start}{completion.text}"
+            new_value = insert_completion(self.value, completion)
 
         self.logger.debug("Accepting completion: %s", new_value)
         self.value = new_value

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 from prompt_toolkit.document import Document
 from textual.suggester import Suggester
 
-from slashed.completion import CompletionContext
+from slashed.completion import CompletionContext, insert_completion
 from slashed.log import get_logger
 
 
@@ -65,10 +65,13 @@ class SlashedSuggester(Suggester):
                         current_word = completion_context.current_word
                         # Find first matching completion
                         async for completion in completer.get_completions(completion_context):
-                            if self._matches(completion.text, current_word):
-                                # Replace the current word, keep the rest as typed
-                                start = value[: len(value) - len(current_word)]
-                                return f"{start}{completion.text}"
+                            if not self._matches(completion.text, current_word):
+                                continue
+                            # Replace the current word, keep the rest as typed. Only text
+                            # after the cursor can be shown, no opening quote before it.
+                            suggestion = insert_completion(value, completion)
+                            if self._matches(suggestion, value):
+                                return suggestion
                         return None
 
                 return None

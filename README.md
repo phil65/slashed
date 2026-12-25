@@ -282,6 +282,10 @@ store.add_command(
 )
 ```
 
+An accepted completion is one argument: it is put in quotes if it contains spaces, quotes or
+backslashes. For a completion of several arguments, a completer returns
+`CompletionItem("--port 80", quote=False)`.
+
 #### Using CommandRegistry
 
 For cases where you need to define commands before initializing the store (e.g., in module-level code),
