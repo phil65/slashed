@@ -413,17 +413,18 @@ class CommandStore:
                 raise CommandError(msg)  # noqa: TRY301
             if not command.raw_args and "--help" in words[1:] and not _takes_help(command):
                 # Also a bare `--help` (it takes no value): show the help, don't run.
+                result = None
                 await ctx.print(_format_help(command))
-                return None
-            if command.raw_args:
-                parsed = ParsedCommand(words[0], ParsedCommandArgs(args=words[1:], kwargs={}))
             else:
-                parsed = parse_command(command_str, flags=bool_flags(command.get_callable()))
+                if command.raw_args:
+                    parsed = ParsedCommand(words[0], ParsedCommandArgs(args=words[1:], kwargs={}))
+                else:
+                    parsed = parse_command(command_str, flags=bool_flags(command.get_callable()))
 
-            msg = "Executing command: %s (args=%s, kwargs=%s)"
-            logger.debug(msg, parsed.name, parsed.args.args, parsed.args.kwargs)
-            # Execute it with all args, letting command handle help if it wants to
-            result = await command.execute(ctx, parsed.args.args, parsed.args.kwargs)
+                msg = "Executing command: %s (args=%s, kwargs=%s)"
+                logger.debug(msg, parsed.name, parsed.args.args, parsed.args.kwargs)
+                # Execute it with all args, letting command handle help if it wants to
+                result = await command.execute(ctx, parsed.args.args, parsed.args.kwargs)
         except CommandError as e:
             await self._emit_executed(command_str, ctx, error=e)
             raise
@@ -576,7 +577,7 @@ class CommandStore:
             usage: Optional usage string
             help_text: Optional help text
             completer: Import path, completion provider, or factory callable
-            condition: Optional function to check if command is available
+            condition: Optional function to check if command is available (once, now)
         """
         # Import fn if string
         if isinstance(fn, str):
@@ -637,7 +638,7 @@ class CommandStore:
             usage: Optional usage string
             help_text: Optional help text
             completer: Optional completion provider or factory
-            condition: Optional function to check if command is available
+            condition: Optional function to check if command is available (once, now)
 
         Example:
             ```python

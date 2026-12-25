@@ -52,8 +52,9 @@ async def test_event_handler_may_be_sync_or_async(is_async: bool):
     assert (failure.success, str(failure.error)) == (False, "bad name")
 
 
+@pytest.mark.parametrize("line", ["greet --help", "greet Ann"])
 @pytest.mark.parametrize("use_signal", [False, True])
-async def test_observer_error_is_no_command_failure(use_signal: bool):
+async def test_observer_error_is_no_command_failure(use_signal: bool, line: str):
     outcomes: list[bool] = []
 
     def observe(event: CommandStoreEvent) -> None:
@@ -68,5 +69,16 @@ async def test_observer_error_is_no_command_failure(use_signal: bool):
         store.command_executed.connect(observe)
     ctx = store.create_context(None, output_writer=lambda _text: None)
     with pytest.raises(LookupError, match="broken observer"):
-        await store.execute_command("greet Ann", ctx)
+        await store.execute_command(line, ctx)
     assert outcomes == [True]
+
+
+async def test_help_sends_the_events_of_a_command():
+    events: list[CommandStoreEvent] = []
+    store = _store(events.append)
+    ctx = store.create_context(None, output_writer=lambda _text: None)
+    assert await store.execute_command("greet --help", ctx) is None
+    output, executed = events
+    assert isinstance(output, CommandOutputEvent)
+    assert isinstance(executed, CommandExecutedEvent)
+    assert (executed.command, executed.success) == ("greet --help", True)
