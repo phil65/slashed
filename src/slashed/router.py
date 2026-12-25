@@ -344,16 +344,50 @@ class CommandRouter[TGlobalContext, TRouteContext]:
         )
         await self.commands.execute_command(parsed.command, ctx)
 
+    async def _complete_arguments(
+        self,
+        prefix: str,
+        context: CompletionContext[Any],
+    ) -> AsyncIterator[CompletionItem]:
+        """Get the completions of a command's own completer.
+
+        Args:
+            prefix: The route prefix the line starts with (`@db`), empty without one
+            context: Context of the whole line, up to the cursor
+
+        Raises:
+            CommandError: If the router doesn't run the command
+        """
+        from prompt_toolkit.document import Document
+
+        line = context._document.text[: context._document.cursor_position].lstrip()
+        line = line[len(prefix) :].lstrip()
+        name = line.split(maxsplit=1)[0]
+        # The context the command would run with
+        parsed = self._parse_route_internal(f"{prefix} {name}".lstrip())
+        command = self.commands.get_command(name)
+        if command is None or (completer := command.get_completer()) is None:
+            return
+        command_context = self.commands.create_context(
+            parsed.context,
+            output_writer=context.command_context.output,
+        )
+        # Without the route, so that the arguments have the positions the command knows
+        document = Document(f"/{line}", cursor_position=len(line) + 1)
+        async for item in completer.get_completions(CompletionContext(document, command_context)):
+            yield item
+
     async def get_completions(
         self,
         context: CompletionContext[Any],
     ) -> AsyncIterator[CompletionItem]:
         """Get completions including route prefixes."""
         word = context.current_word
-        text = context._document.text
+        text = context._document.text[: context._document.cursor_position].lstrip()
+        parts = text.split()
 
         # Complete route prefixes
-        if word.startswith("@"):
+        if word.startswith("@") and len(parts) == 1:
             prefix = word[1:]
             for route in self._routes.values():
                 if route.prefix.startswith(prefix):
@@ -366,66 +400,36 @@ class CommandRouter[TGlobalContext, TRouteContext]:
 
         # Get route-specific completions
         try:
-            # If we're after a route prefix, use that context
-            parts = text.split()
-            if parts and parts[0].startswith("@"):
+            # The name of the command is complete after a space: ask its completer
+            has_route = bool(parts) and parts[0].startswith("@")
+            words = parts[1:] if has_route else parts
+            if len(words) > 1 or (words and text[-1].isspace()):
+                async for item in self._complete_arguments(parts[0] if has_route else "", context):
+                    yield item
+            # After a route prefix, only suggest the commands of the route
+            elif has_route:
                 route_name = parts[0][1:]
                 if route_name in self._routes:
                     route = self._routes[route_name]
-                    # Create completion context with route context
-                    route_ctx = self.commands.create_context(
-                        route.context,
-                        output_writer=context.command_context.output,
-                    )
-                    route_completion_ctx = CompletionContext(
-                        document=context._document,
-                        command_context=route_ctx,
-                    )
-                    # Use the command completer
-                    if command := self.commands._commands.get(word):
-                        if completer := command.get_completer():
-                            async for item in completer.get_completions(route_completion_ctx):
-                                yield item
-                    # Or suggest commands
-                    else:
-                        commands = self.commands.list_commands()
-                        for cmd in commands:
-                            if (
-                                not route.allowed_commands or cmd.name in route.allowed_commands
-                            ) and cmd.name.startswith(word):
-                                yield CompletionItem(
-                                    text=cmd.name,
-                                    metadata=cmd.description,
-                                    kind="command",
-                                )
-            else:
-                # Global context completions
-                ctx = self.commands.create_context(
-                    self._active_context or self.global_context,
-                    output_writer=context.command_context.output,
-                )
-                global_completion_ctx = CompletionContext(
-                    document=context._document,
-                    command_context=ctx,
-                )
-                # First try command completer if we have a word
-                if word and (command := self.commands._commands.get(word)):
-                    if completer := command.get_completer():
-                        async for item in completer.get_completions(global_completion_ctx):
-                            yield item
-                # Otherwise suggest commands
-                else:
                     for cmd in self.commands.list_commands():
-                        # In global context, only show commands not restricted to routes
-                        if cmd.name.startswith(word) and not any(
-                            route.allowed_commands and cmd.name in route.allowed_commands
-                            for route in self._routes.values()
-                        ):
+                        if route.can_execute(cmd.name) and cmd.name.startswith(word):
                             yield CompletionItem(
                                 text=cmd.name,
                                 metadata=cmd.description,
                                 kind="command",
                             )
+            else:
+                for cmd in self.commands.list_commands():
+                    # In global context, only show commands not restricted to routes
+                    if cmd.name.startswith(word) and not any(
+                        route.allowed_commands and cmd.name in route.allowed_commands
+                        for route in self._routes.values()
+                    ):
+                        yield CompletionItem(
+                            text=cmd.name,
+                            metadata=cmd.description,
+                            kind="command",
+                        )
 
         except CommandError:
             # Ignore routing errors during completion
