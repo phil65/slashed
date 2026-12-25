@@ -233,6 +233,7 @@ parameters in order; flags set a parameter by name (keyword-only parameters need
   underscores); `--no-dry-run` sets it to false. A `bool` flag takes the next word only
   if it is a boolean word: `--dry-run false`.
 - `-p 9000` with a shorthand: `port: Annotated[int, Short("p")] = 8080`
+- `--` ends flag parsing so following words starting with `-` or `--` are passed positionally (`say -- --hello`)
 
 Values are converted to the annotated `int`, `float` or `bool` (`true`, `1`, `yes`, `on`
 are true, `false`, `0`, `no`, `off` false, anything else is an error). For a union like

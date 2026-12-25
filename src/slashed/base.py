@@ -925,7 +925,8 @@ def split_args(
     Long flags take their value from the next word or after ``=`` (``--count=3``),
     short flags (``-x``) from the next word. Boolean flags (``flags``) take the next
     word only if it is a boolean word (``true``, ``no``, ...): ``--force`` alone
-    means ``true``, ``--no-force`` means ``false``.
+    means ``true``, ``--no-force`` means ``false``. A bare ``--`` ends flag parsing
+    and treats all remaining words as positional arguments.
 
     Args:
         words: The words after the command name
@@ -941,6 +942,9 @@ def split_args(
     i = 0
     while i < len(words):
         part = words[i]
+        if part == "--":
+            args.extend(words[i + 1 :])
+            break
         is_long = part.startswith("--")
         if is_long and "=" in part:
             # Long-form argument with inline value: --name=value
