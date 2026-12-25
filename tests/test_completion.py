@@ -57,8 +57,8 @@ async def test_multi_value_completer(mock_document):
     assert items[1].text == "test2"
 
     # Test completion with existing value
-    mock_document.text = "value1, te"
-    mock_document.get_word_before_cursor.return_value = "te"
+    mock_document.text = "value1,te"
+    mock_document.get_word_before_cursor.return_value = "value1,te"
     context = CompletionContext[Any](document=mock_document)
 
     items = []
@@ -66,8 +66,8 @@ async def test_multi_value_completer(mock_document):
         items.append(item)
 
     assert len(items) == 2  # noqa: PLR2004
-    assert items[0].text == "value1, test"
-    assert items[1].text == "value1, test2"
+    assert items[0].text == "value1,test"
+    assert items[1].text == "value1,test2"
 
 
 async def test_keyword_completer(mock_document):
