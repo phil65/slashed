@@ -25,7 +25,7 @@ from slashed.base import (
 from slashed.builtin import get_system_commands
 from slashed.completion import CompletionContext
 from slashed.context import ContextRegistry
-from slashed.events import CommandExecutedEvent
+from slashed.events import CommandExecutedEvent, handle_event
 from slashed.exceptions import CommandError
 from slashed.log import get_logger
 from slashed.output import CallbackOutputWriter, DefaultOutputWriter
@@ -247,8 +247,10 @@ class CommandStore:
 
         Args:
             command_str: Command to execute
-            fallback_context: Optional context to use if no match found
-            metadata: Additional metadata for context
+            fallback_context: Optional context to use if no match found. Commands with
+                `ctx: CommandContext[Any]` always get this one.
+            metadata: Additional metadata for context, added to the metadata of a
+                registered context
 
         Example:
             ```python
@@ -260,16 +262,21 @@ class CommandStore:
         Raises:
             CommandError: If no matching context is found and no fallback provided
         """
-        parsed = parse_command(command_str)
-        command = self.get_command(parsed.name)
+        # Only the name: execute_command knows how to parse the arguments
+        words = split_words(command_str)
+        if not words:
+            msg = "Empty command"
+            raise CommandError(msg)
+        command = self.get_command(words[0])
         if not command:
-            msg = f"Unknown command: {parsed.name}"
+            msg = f"Unknown command: {words[0]}"
             raise CommandError(msg)
 
         # Try to find matching context
         if reg := self._contexts.match_command(command):
-            ctx: CommandContext[Any] = self.create_context(reg.data, metadata=reg.metadata)
-        elif fallback_context is not None:
+            meta = {**reg.metadata, **(metadata or {})}
+            ctx: CommandContext[Any] = self.create_context(reg.data, metadata=meta)
+        elif fallback_context is not None or self._contexts.accepts_any(command):
             ctx = self.create_context(fallback_context, metadata=metadata)
         else:
             msg = f"No matching context found for command {command.name}"
@@ -417,40 +424,36 @@ class CommandStore:
             logger.debug(msg, parsed.name, parsed.args.args, parsed.args.kwargs)
             # Execute it with all args, letting command handle help if it wants to
             result = await command.execute(ctx, parsed.args.args, parsed.args.kwargs)
-            event = CommandExecutedEvent(
-                command=command_str,
-                context=ctx,
-                success=True,
-                result=result,
-            )
-            if self.event_handler:
-                await self.event_handler(event)
-            self.command_executed.emit(event)
         except CommandError as e:
-            event = CommandExecutedEvent(
-                command=command_str,
-                context=ctx,
-                success=False,
-                error=e,
-            )
-            if self.event_handler:
-                await self.event_handler(event)
-            self.command_executed.emit(event)
+            await self._emit_executed(command_str, ctx, error=e)
             raise
         except Exception as e:
             msg = f"Command execution failed: {e}"
-            event = CommandExecutedEvent(
-                command=command_str,
-                context=ctx,
-                success=False,
-                error=e,
-            )
-            if self.event_handler:
-                await self.event_handler(event)
-            self.command_executed.emit(event)
+            await self._emit_executed(command_str, ctx, error=e)
             raise CommandError(msg) from e
-        else:
-            return result
+        # Not in the `try`: an error of an observer is not an error of the command
+        await self._emit_executed(command_str, ctx, result=result)
+        return result
+
+    async def _emit_executed(
+        self,
+        command: str,
+        ctx: CommandContext[Any],
+        *,
+        result: Any = None,
+        error: Exception | None = None,
+    ) -> None:
+        """Tell the event handler and the `command_executed` signal about a command."""
+        event = CommandExecutedEvent(
+            command=command,
+            context=ctx,
+            success=error is None,
+            result=result,
+            error=error,
+        )
+        if self.event_handler:
+            await handle_event(self.event_handler, event)
+        self.command_executed.emit(event)
 
     async def execute_command_with_context[T](
         self,
@@ -536,16 +539,19 @@ class CommandStore:
         return await self.execute_shell(command_line, ctx)
 
     def register_builtin_commands(self) -> None:
-        """Register default system commands."""
+        """Register default system commands.
+
+        Names which are already registered are skipped, an app's own `help` stays.
+        """
         from slashed.builtin import get_builtin_commands
 
         logger.debug("Registering builtin commands")
-        for command in get_builtin_commands():
-            self.register_command(command)
-
+        commands = get_builtin_commands()
         # System commands only if enabled
         if self._enable_system_commands:
-            for command in get_system_commands():
+            commands.extend(get_system_commands())
+        for command in commands:
+            if command.name not in self._commands:
                 self.register_command(command)
 
     def add_command(

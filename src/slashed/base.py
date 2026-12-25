@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Protocol, get_args, get_origin
 
 from slashed.annotations import Short
 from slashed.completion import CompletionProvider
-from slashed.events import CommandOutputEvent
+from slashed.events import CommandOutputEvent, handle_event
 from slashed.exceptions import CommandError
 
 
@@ -72,7 +72,7 @@ class CommandContext[TData]:
         self.command_store.output.emit(message)
         if self.command_store.event_handler:
             event = CommandOutputEvent(context=self, output=message)
-            await self.command_store.event_handler(event)
+            await handle_event(self.command_store.event_handler, event)
         await self.output.print(message)
 
     def get_data(self) -> TData:
