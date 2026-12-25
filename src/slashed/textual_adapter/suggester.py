@@ -78,7 +78,7 @@ class SlashedSuggester(Suggester):
 
             # Otherwise complete command names
             word = value[1:]  # Remove slash
-            for cmd in self._store.list_commands():
+            for cmd in self._store.list_commands(ctx=self.context):
                 if self._matches(cmd.name, word):
                     return f"/{cmd.name}"
 

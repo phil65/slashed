@@ -40,6 +40,16 @@ def is_awaitable[T](obj: Awaitable[T] | T) -> TypeGuard[Awaitable[T]]:
     return inspect.isawaitable(obj)
 
 
+def _typed_path_prefix(word: str, *, lists_content: bool) -> str:
+    """Return the directory prefix the user typed so completions keep relative/`~` form."""
+    if not word:
+        return ""
+    if lists_content:
+        return word if word.endswith(("/", os.sep)) else f"{word}{os.sep}"
+    sep_idx = max(word.rfind("/"), word.rfind(os.sep))
+    return word[: sep_idx + 1] if sep_idx != -1 else ""
+
+
 class PathCompleter(CompletionProvider):
     """Provides filesystem path completions."""
 
@@ -84,18 +94,22 @@ class PathCompleter(CompletionProvider):
 
         try:
             relative = False
+            typed_prefix: str | None = None
             # Handle absolute paths
             if UPath(word).is_absolute():
                 path = UPath(word)
             # Handle user paths
             elif self.expanduser and word.startswith("~"):
                 path = UPath(word).expanduser()
+                typed_prefix = _typed_path_prefix(word, lists_content=lists_content)
             # Handle relative paths
             else:
                 # If base_path is set, resolve relative to it
                 base = self.base_path or UPath.cwd()
                 path = base / word
                 relative = True
+                if self.base_path is None:
+                    typed_prefix = _typed_path_prefix(word, lists_content=lists_content)
 
             completion_dir = path if lists_content else path.parent
             prefix = "" if lists_content else path.name
@@ -124,17 +138,20 @@ class PathCompleter(CompletionProvider):
                     ):
                         continue
 
+                entry_text = (
+                    f"{typed_prefix}{entry.name}" if typed_prefix is not None else str(entry)
+                )
                 # Get relative path if using base_path
                 if self.base_path:
                     try:
                         display = str(entry.relative_to(self.base_path))
                     except ValueError:
-                        display = str(entry)
+                        display = entry_text
                 else:
-                    display = str(entry)
+                    display = entry_text
 
                 # Create completion
-                name = str(entry)
+                name = entry_text
                 if entry.is_dir():
                     name = f"{name}{os.sep}"
                     kind = "directory"

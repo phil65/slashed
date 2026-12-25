@@ -71,12 +71,9 @@ class PromptToolkitCompleter[TContextData = Any](Completer):
                 if (command := self._store.get_command(cmd_name)) and (
                     completer := command.get_completer()
                 ):
-                    current_word = completion_context.current_word
                     line = document.text_before_cursor
                     start = split_typed_line(line)[-1].start
                     async for item in completer.get_completions(completion_context):
-                        if current_word and not item.text.startswith(current_word):
-                            continue
                         yield Completion(
                             insert_completion(line, item)[start:],
                             start_position=start - len(line),
@@ -87,7 +84,7 @@ class PromptToolkitCompleter[TContextData = Any](Completer):
 
             # Otherwise complete command names
             word = text[1:]  # Remove slash
-            for cmd in self._store.list_commands():
+            for cmd in self._store.list_commands(ctx=self._context):
                 if cmd.name.startswith(word):
                     yield Completion(
                         cmd.name,

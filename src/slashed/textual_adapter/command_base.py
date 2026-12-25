@@ -92,7 +92,11 @@ class CommandWidgetMixin[TContext]:
         """The command name a single word stands for if only one name starts with it."""
         if not command or self.store.get_command(command):
             return command
-        names = [cmd.name for cmd in self.store.list_commands() if cmd.name.startswith(command)]
+        names = [
+            cmd.name
+            for cmd in self.store.list_commands(ctx=self.context)
+            if cmd.name.startswith(command)
+        ]
         return names[0] if len(names) == 1 else command
 
     def on_mount(self) -> None:

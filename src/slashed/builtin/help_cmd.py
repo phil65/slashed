@@ -37,9 +37,12 @@ class HelpCommand(SlashedCommand):
         """Create completer that suggests command names."""
 
         def get_choices(context: CompletionContext[Any]) -> Iterator[CompletionItem]:
-            store = context.command_context.command_store
-            for cmd in store.list_commands():
-                yield CompletionItem(text=cmd.name, metadata=cmd.description, kind="command")
+            cmd_ctx = context.command_context
+            store = cmd_ctx.command_store
+            word = context.current_word
+            for cmd in store.list_commands(ctx=cmd_ctx):
+                if cmd.name.startswith(word):
+                    yield CompletionItem(text=cmd.name, metadata=cmd.description, kind="command")
 
         return CallbackCompleter(get_choices)
 
@@ -75,7 +78,7 @@ class HelpCommand(SlashedCommand):
                 output_lines.append(f"**Unknown command:** {command}")
         else:
             # List all commands grouped by category
-            categories = store.get_commands_by_category()
+            categories = store.get_commands_by_category(ctx)
 
             # Apply filters
             if category:
