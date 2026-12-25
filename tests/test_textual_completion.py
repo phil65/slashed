@@ -20,6 +20,7 @@ pytest.importorskip("textual")
 
 from textual.app import App, ComposeResult
 from textual.containers import VerticalScroll
+from textual.widgets import Label, TextArea
 
 
 class _App(App[None]):
@@ -156,3 +157,52 @@ async def test_tab_keeps_the_rest_of_the_line(widget: str):
         await _type(pilot, '/copy-env "a  b" sta')
         await _press(pilot, "tab")
         assert app.text == '/copy-env "a  b" staging'
+
+
+CODE = "def f():\n    pass\n"
+
+
+@pytest.mark.parametrize("dropdown", [False, True])
+@pytest.mark.parametrize(
+    ("text", "call", "rest"),
+    [
+        (f"/ask Explain this:\n{CODE}", ("Explain", "this:"), CODE),
+        ("/ask this:\n\n  indented\n\n", ("this:",), "\n  indented\n\n"),
+        ("/ask this:\n", ("this:",), ""),
+        ("/ask this:\r\na\r\n  b", ("this:",), "a\r\n  b"),
+        # A double quote takes the lines up to its end, an apostrophe doesn't
+        (f'/ask "Explain:\n  it\'s x" this:\n{CODE}', ("Explain:\n  it's x", "this:"), CODE),
+        ('/ask "a \\"b\nc" this:\nd"', ('a "b\nc', "this:"), 'd"'),
+        ("/ask don't this:\nit's code", ("don't", "this:"), "it's code"),
+    ],
+)
+async def test_enter_keeps_the_lines_after_the_command(
+    text: str, call: tuple[str, ...], rest: str, *, dropdown: bool
+):
+    app = _App("CommandTextArea", {"ask": None})
+    async with app.run_test() as pilot:
+        area = app.query_one("#input", TextArea)
+        area.load_text(text)
+        await pilot.pause()
+        if dropdown:  # Open, without a choice of the user
+            app.input._showing_dropdown = True
+        await _press(pilot, "enter")
+        assert app.calls == [("ask", *call)]
+        assert area.text == rest
+
+
+@pytest.mark.parametrize("dropdown", [False, True])
+@pytest.mark.parametrize("text", [f'/ask "Explain this:\n{CODE}', "/ask C:\\\nnext", '/ask "one'])
+async def test_enter_keeps_a_command_that_cannot_be_split(text: str, *, dropdown: bool):
+    app = _App("CommandTextArea", {"ask": None})
+    async with app.run_test() as pilot:
+        area = app.query_one("#input", TextArea)
+        area.load_text(text)
+        await pilot.pause()
+        if dropdown:
+            app.input._showing_dropdown = True
+        await _press(pilot, "enter")
+        assert app.calls == []
+        assert area.text == text
+        (output,) = app.query("#main-output Label").results(Label)
+        assert "Invalid command syntax" in str(output.render())
