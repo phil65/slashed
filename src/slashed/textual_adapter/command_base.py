@@ -61,6 +61,7 @@ class CommandWidgetMixin[TContext]:
         )
         self._showing_dropdown = False
         self._completed_line = ""  # which the options in the dropdown are for
+        self._accepted_line: str | None = None  # suppresses reopening dropdown after Tab/Enter
         self._selection_moved = False  # by the user, since the dropdown was filled
         self._command_tasks: set[asyncio.Task[None]] = set()
         self.logger = logging.getLogger(f"slashed.textual.command_input.{self.id}")

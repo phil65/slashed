@@ -228,7 +228,10 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
             lines[0] = new_line
         else:
             lines = [new_line]
-        self.load_text("\n".join(lines))
+        new_text = "\n".join(lines)
+        if new_text != self.text:
+            self._accepted_line = new_line
+            self.load_text(new_text)
 
         # Move cursor to end of completed text
         self.move_cursor((0, len(new_line)))
@@ -276,6 +279,12 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
 
     async def on_text_area_changed(self, message: TextArea.Changed) -> None:
         """Handle text changes."""
+        if self._accepted_line is not None:
+            accepted = self._accepted_line
+            self._accepted_line = None
+            if self.get_first_line() == accepted:
+                return
+
         if self.is_command_mode:
             self._request_completions()
         else:
