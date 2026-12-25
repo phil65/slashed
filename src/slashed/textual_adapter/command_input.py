@@ -10,7 +10,6 @@ from textual.widgets import Input
 
 from slashed.completion import CompletionContext, CompletionItem
 from slashed.textual_adapter.command_base import CommandWidgetMixin, split_current_word
-from slashed.textual_adapter.dropdown import CompletionOption
 
 
 if TYPE_CHECKING:
@@ -135,42 +134,6 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
 
         return []
 
-    async def _update_completions(self) -> None:
-        """Update the completion dropdown."""
-        self.logger.debug("Updating completions...")
-
-        completions = await self._get_completions()
-        self._dropdown.clear_options()
-
-        if completions:
-            # Add completion options to dropdown
-            options = [CompletionOption(completion) for completion in completions]
-            self._dropdown.add_options(options)
-
-            self.logger.debug("Added %s options to dropdown", len(options))
-
-            # Show dropdown
-            self._showing_dropdown = True
-            self._dropdown.display = True
-
-            # Position dropdown
-            x, y = self.get_cursor_screen_position()
-            self._dropdown.styles.offset = (x, y + 1)
-
-            # Update selection
-            if self._dropdown.option_count:
-                self._dropdown.highlighted = 0
-            self._selection_moved = False
-        else:
-            self.logger.debug("No completions found, hiding dropdown")
-            self.action_hide_dropdown()
-
-    def action_hide_dropdown(self) -> None:
-        """Hide the completion dropdown."""
-        if self._showing_dropdown:
-            self._dropdown.display = False
-            self._showing_dropdown = False
-
     def action_navigate_up(self) -> None:
         """Move selection up in dropdown."""
         if self._showing_dropdown and self._dropdown.option_count:
@@ -185,14 +148,9 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
 
     def action_accept_completion(self) -> None:
         """Accept the currently selected completion."""
-        if not self._showing_dropdown or self._dropdown.highlighted is None:
+        if (completion := self._get_highlighted()) is None:
             return
 
-        option = self._dropdown.get_option_at_index(self._dropdown.highlighted)
-        if not isinstance(option, CompletionOption):
-            return
-
-        completion = option.completion
         parts = self.value[1:].split()
 
         if not parts or (len(parts) == 1 and not self.value.endswith(" ")):
@@ -230,7 +188,7 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
                     self.action_accept_completion()
                     event.prevent_default()
                     event.stop()
-                case "enter" if self._selection_moved:
+                case "enter" if self._selection_moved and self._get_highlighted():
                     self.action_accept_completion()
                 case "enter":
                     # The first option is highlighted without the user choosing it
@@ -266,6 +224,6 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
         self.logger.debug("Input changed: %s", self.value)
 
         if self.value.startswith("/"):
-            await self._update_completions()
+            self._request_completions()
         else:
             self.action_hide_dropdown()
