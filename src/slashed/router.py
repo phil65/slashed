@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from slashed.base import split_words
 from slashed.completion import CompletionContext, CompletionItem
 from slashed.exceptions import CommandError
 from slashed.log import get_logger
@@ -201,7 +202,11 @@ class CommandRouter[TGlobalContext, TRouteContext]:
         """Internal method for initial route parsing."""
         if not command.startswith("@"):
             # No route - check if command is restricted to a route
-            command_name = command.split(maxsplit=1)[0]
+            words = split_words(command)
+            if not words:
+                msg = "Empty command"
+                raise CommandError(msg)
+            command_name = words[0]
 
             # If we have an active context, check if it matches any route context
             if self._active_context:
@@ -230,8 +235,9 @@ class CommandRouter[TGlobalContext, TRouteContext]:
 
         prefix, _, rest = command.partition(" ")
         route_name = prefix.lstrip("@")
+        rest_words = split_words(rest) if rest.strip() else []
 
-        if not rest:
+        if not rest_words:
             msg = "Missing command after route prefix"
             raise CommandError(msg)
 
@@ -240,7 +246,7 @@ class CommandRouter[TGlobalContext, TRouteContext]:
             raise CommandError(msg)
 
         route = self._routes[route_name]
-        command_name = rest.split()[0]
+        command_name = rest_words[0]
 
         if not route.can_execute(command_name):
             msg = f"Command '{command_name}' not allowed for route @{route_name}"
@@ -270,7 +276,11 @@ class CommandRouter[TGlobalContext, TRouteContext]:
             raise CommandError(msg)
 
         # Check if command is restricted to a route
-        command_name = command.split(maxsplit=1)[0]
+        words = split_words(command)
+        if not words:
+            msg = "Empty command"
+            raise CommandError(msg)
+        command_name = words[0]
         for route in self._routes.values():
             if route.allowed_commands and command_name in route.allowed_commands:
                 # Command is restricted to a route but no route specified
