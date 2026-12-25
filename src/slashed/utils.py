@@ -55,7 +55,7 @@ def get_metadata(path: Path | upath.UPath) -> str:
 
 
 def get_first_line(text: str | None) -> str | None:
-    """Get first line of text, stripped of whitespace.
+    """Get first line of text with content, stripped of whitespace.
 
     Args:
         text: Input text or None
@@ -63,6 +63,6 @@ def get_first_line(text: str | None) -> str | None:
     Returns:
         First line without whitespace if text is provided, None otherwise
     """
-    if not text:
+    if not text or not (text := text.strip()):
         return None
     return text.split("\n")[0].strip()

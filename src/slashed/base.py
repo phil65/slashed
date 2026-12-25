@@ -145,9 +145,10 @@ class BaseCommand(ABC):
         return self.execute
 
     def is_available(self) -> bool:
-        """Check if command is currently available.
+        """Check if command is available, for example if a package it needs is installed.
 
-        Override or use condition predicate to implement dynamic availability.
+        Called once: `CommandStore.register_command` skips a command which isn't. Use
+        `is_visible` for what changes later.
         """
         return True
 
@@ -234,7 +235,8 @@ class Command[TContext = Any](BaseCommand):
             usage: Optional usage string (auto-generated if None)
             help_text: Optional help text (defaults to description)
             completer: Optional completion provider or factory
-            condition: Optional predicate to check command availability
+            condition: Optional predicate to check command availability (once, when the
+                command is registered)
             visible: Optional predicate to check command visibility in listings
         """
         self.name = name or getattr(execute_func, "__name__", "unknown").replace("_", "-")
@@ -304,10 +306,11 @@ class Command[TContext = Any](BaseCommand):
             name: Optional command name (defaults to function name)
             description: Command description (defaults to function docstring)
             category: Command category
-            usage: Optional usage string
+            usage: Optional usage string (none is generated)
             help_text: Optional help text
             completer: Optional completion provider or factory
-            condition: Optional predicate to check command availability
+            condition: Optional predicate to check command availability (once, when the
+                command is registered)
             visible: Optional predicate to check command visibility
 
         Example:
@@ -327,7 +330,7 @@ class Command[TContext = Any](BaseCommand):
         wrapper.__name__ = getattr(func, "__name__", "unknown")
         wrapper.__doc__ = func.__doc__
 
-        return cls(
+        command = cls(
             wrapper,
             name=name,
             description=description,
@@ -338,6 +341,9 @@ class Command[TContext = Any](BaseCommand):
             condition=condition,
             visible=visible,
         )
+        if not usage:
+            command.usage = ""  # Not generated from the parameters of the wrapper
+        return command
 
     def get_completer(self) -> CompletionProvider | None:
         """Get completion provider."""
@@ -379,10 +385,16 @@ def extract_usage_params(func: Callable[..., Any], *, skip_first: bool = False) 
 
     usage_params = []
     for name, param in params:
-        if param.default == inspect.Parameter.empty:
-            usage_params.append(f"<{name}>")
-        else:
+        if param.kind is param.VAR_POSITIONAL:
+            usage_params.append(f"[{name} ...]")
+        elif param.kind is param.VAR_KEYWORD:
+            usage_params.append("[--name <value> ...]")
+        elif param.default is not param.empty:
             usage_params.append(f"[--{name} <value>]")
+        elif param.kind is param.KEYWORD_ONLY:
+            usage_params.append(f"--{name} <value>")
+        else:
+            usage_params.append(f"<{name}>")
     return usage_params
 
 

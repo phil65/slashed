@@ -55,6 +55,34 @@ async def test_prompt_toolkit_completes_arguments():
     assert await _complete(store, "/color ") == [("red", 0), ("green", 0)]
 
 
+async def test_help_lists_one_line_for_each_command():
+    def deploy() -> None:
+        """Deploy the app.
+
+        Usage: /deploy
+        """
+
+    store = CommandStore(commands=[Command(deploy)])
+    store.register_builtin_commands()
+    out: list[str] = []
+    ctx = store.create_context(None, output_writer=out.append)
+    await store.execute_command("help", ctx)
+    lines = [line.strip() for line in out[0].splitlines() if line.strip()]
+    assert lines == [
+        "## Available commands:",
+        "General:",
+        "/deploy           - *Deploy the app.*",
+        "System:",
+        "/help             - *Display help information about commands.*",
+        "/exit             - *Exit the chat session.*",
+    ]
+    # Everything can still be searched, and is shown for one command
+    await store.execute_command("help --search=usage", ctx)
+    assert "/deploy" in out[1]
+    await store.execute_command("help deploy", ctx)
+    assert "Usage: /deploy" in out[2]
+
+
 async def test_help_lists_and_details_commands():
     store = _store_with_color()
     out: list[str] = []

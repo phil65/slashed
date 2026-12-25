@@ -5,9 +5,12 @@ from typing import (
     TYPE_CHECKING,
     Any,
     ClassVar,
+    TypeAliasType,
+    Union,
     get_args,
     get_origin,
     get_type_hints,
+    is_typeddict,
 )
 
 from slashed.base import Command, CommandContext
@@ -174,8 +177,6 @@ class ContextRegistry:
 
     def _get_context_types(self, command: BaseCommand) -> list[Any]:
         """Get the context types the `ctx` parameter of a command accepts."""
-        from typing import Union
-
         # Inspect the user-defined callable: the generic `execute` of SlashedCommand
         # and Command only carries `CommandContext[Any]`.
         if isinstance(command, SlashedCommand):
@@ -223,7 +224,7 @@ class ContextRegistry:
         # Try to find a match for any of the possible types
         for required_type in possible_types:
             for reg in self._contexts.values():
-                if isinstance(reg.data, required_type):
+                if _is_instance(reg.data, required_type):
                     logger.debug(
                         "Found matching context %s for command %s",
                         reg.context_type.__name__,
@@ -233,8 +234,26 @@ class ContextRegistry:
 
             logger.debug(
                 "No matching context found for type %s (command: %s)",
-                required_type.__name__,
+                required_type,
                 command.name,
             )
 
         return None
+
+
+def _is_instance(data: object, typ: Any) -> bool:
+    """`isinstance` for all types a context can be annotated with.
+
+    Type arguments aren't checked: a `dict[str, int]` or `TypedDict` can be any dict.
+    """
+    if isinstance(typ, TypeAliasType):
+        return _is_instance(data, typ.__value__)
+    origin = get_origin(typ)
+    if origin is Union:  # Also `A | B`
+        return any(_is_instance(data, arg) for arg in get_args(typ))
+    if is_typeddict(origin or typ):
+        return isinstance(data, dict)
+    try:
+        return isinstance(data, origin or typ)
+    except TypeError:  # For example a TypeVar, or a protocol without `@runtime_checkable`
+        return False

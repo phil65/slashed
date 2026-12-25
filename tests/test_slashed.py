@@ -276,3 +276,16 @@ async def test_execute_command_with_apostrophe(store: CommandStore, context: Com
     store.register_command(Command(note, name="note"))
     await store.execute_command("note don't forget", context)
     assert got == [("don't", "forget")]
+
+
+def test_usage_shows_how_parameters_are_given():
+    def build(source: str, *extra: str, out: str, level: int = 1, **options: str) -> None: ...
+
+    expected = "<source> [extra ...] --out <value> [--level <value>] [--name <value> ...]"
+    assert Command(build).usage == expected
+
+
+def test_raw_command_has_no_generated_usage():
+    command = Command.from_raw(lambda ctx, args, kwargs: None, name="raw")
+    assert not command.usage
+    assert command.format_usage() is None

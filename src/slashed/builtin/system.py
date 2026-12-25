@@ -104,6 +104,7 @@ class RunCommand(SlashedCommand):
             process = await asyncio.create_subprocess_exec(
                 command,
                 *args,
+                stdin=subprocess.DEVNULL,  # Not the terminal input of the app
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )

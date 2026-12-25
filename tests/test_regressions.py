@@ -2,15 +2,17 @@
 
 import asyncio
 import shlex
+import subprocess
 import sys
 import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from slashed import CommandContext, CommandStore, ShellExecutor, SlashedCommand
 from slashed.base import Command
-from slashed.builtin.system import ExecCommand
+from slashed.builtin.system import ExecCommand, RunCommand
 from slashed.exceptions import CommandError
 from slashed.router import CommandRouter
 
@@ -219,3 +221,16 @@ async def test_temporary_context_is_per_task():
     await asyncio.gather(use("A"), use("B"))
     assert seen == {"A": "A", "B": "B"}
     assert router._active_context is None
+
+
+async def test_run_does_not_share_the_input_of_the_app(monkeypatch: pytest.MonkeyPatch):
+    started: list[dict[str, Any]] = []
+
+    async def start(*args: str, **kwargs: Any) -> SimpleNamespace:
+        started.append(kwargs)
+        return SimpleNamespace(pid=1)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
+    store = CommandStore(commands=[RunCommand()])
+    await store.execute_command("run python", store.create_context(None))
+    assert started == [dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)]

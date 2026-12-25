@@ -1,7 +1,7 @@
 """`CommandStore.execute_command_auto`."""
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
 
 import pytest
 
@@ -77,3 +77,38 @@ async def test_metadata_is_added_to_the_registered(store: CommandStore, seen: li
     await store.execute_command_auto("meta", metadata={"b": 2, "c": 2})
     await store.execute_command_auto("meta")
     assert seen == [{"a": 1, "b": 2, "c": 2}, {"a": 1, "b": 1}]
+
+
+class Settings(TypedDict):
+    """Context which is a dict."""
+
+    env: str
+
+
+type Alias = dict[str, str] | int
+
+
+async def _generic(ctx: CommandContext[dict[str, str]]) -> Any:
+    return ctx.data
+
+
+async def _generic_union(ctx: CommandContext[Database | dict[str, str]]) -> Any:
+    return ctx.data
+
+
+async def _typed_dict(ctx: CommandContext[Settings]) -> Any:
+    return ctx.data
+
+
+async def _alias(ctx: CommandContext[Alias]) -> Any:
+    return ctx.data
+
+
+@pytest.mark.parametrize("func", [_generic, _generic_union, _typed_dict, _alias])
+async def test_generic_context_types(func: Any):
+    store = CommandStore(commands=[Command(func, name="show")])
+    store.register_context("text")
+    with pytest.raises(CommandError, match="No matching context found"):
+        await store.execute_command_auto("show")
+    store.register_context({"env": "dev"})
+    assert await store.execute_command_auto("show") == {"env": "dev"}

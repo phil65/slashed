@@ -7,6 +7,7 @@ from slashed.commands import SlashedCommand
 from slashed.completers import CallbackCompleter
 from slashed.completion import CompletionContext, CompletionItem
 from slashed.exceptions import ExitCommandError
+from slashed.utils import get_first_line
 
 
 if TYPE_CHECKING:
@@ -114,7 +115,10 @@ class HelpCommand(SlashedCommand):
                 for cat, commands in categories.items():
                     output_lines.extend([
                         f"\n{cat.title()}:",
-                        *[f"  /{cmd.name:<16} - *{cmd.description}*" for cmd in commands],
+                        *[
+                            f"  /{cmd.name:<16} - *{get_first_line(cmd.description)}*"
+                            for cmd in commands
+                        ],
                     ])
 
         await ctx.print("\n\n".join(output_lines))
