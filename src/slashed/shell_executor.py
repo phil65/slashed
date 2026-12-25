@@ -61,20 +61,30 @@ class ShellExecutor:
         Returns:
             Result of the command line execution
         """
+        # bashlex fails for input without a command
+        lines = (line.strip() for line in command_line.split("\n"))
+        if all(not line or line.startswith("#") for line in lines):
+            return CommandResult()
+
         try:
             parts = bashlex.parse(command_line)
         except bashlex.errors.ParsingError as e:
             return CommandResult(stderr=f"Parse error: {e}", exit_code=1)
+        except NotImplementedError as e:  # e.g. `$((1 + 2))`, `case`
+            return CommandResult(stderr=f"Syntax not supported: {e}", exit_code=1)
 
-        if not parts:
-            return CommandResult()
-
-        # Execute each top-level part (usually just one)
-        result = CommandResult()
+        # Before anything runs: `(check) && deploy` must not become `deploy`
         for part in parts:
-            result = await self._execute_node(part, ctx)
+            if error := _unsupported(part):
+                return CommandResult(stderr=error, exit_code=1)
 
-        return result
+        # One part per line; output adds up, the exit code is the last one's
+        results = [await self._execute_node(part, ctx) for part in parts]
+        return CommandResult(
+            stdout="".join(result.stdout for result in results),
+            stderr="".join(result.stderr for result in results),
+            exit_code=results[-1].exit_code,
+        )
 
     async def _execute_node(
         self,
@@ -97,17 +107,8 @@ class ShellExecutor:
                 return await self._execute_pipeline(node, ctx)
             case "list":
                 return await self._execute_list(node, ctx)
-            case "compound":
-                # For now, don't support compound commands (if/for/while)
-                return CommandResult(
-                    stderr="Compound commands (if/for/while) not supported",
-                    exit_code=1,
-                )
             case _:
-                return CommandResult(
-                    stderr=f"Unknown node kind: {node.kind}",  # ty: ignore[missing-attribute]
-                    exit_code=1,
-                )
+                return CommandResult(stderr=_unsupported(node) or "", exit_code=1)
 
     async def _execute_command(
         self,
@@ -195,7 +196,11 @@ class ShellExecutor:
             if result.stderr:
                 stderr.append(result.stderr)
         # Exit code of the last command, as in a shell without `pipefail`
-        return replace(result, stderr="".join(stderr))
+        exit_code = result.exit_code
+        negations = [p for p in node.parts if p.kind == "reservedword" and p.word == "!"]  # ty: ignore[missing-attribute]
+        if len(negations) % 2:
+            exit_code = 0 if exit_code else 1
+        return replace(result, stderr="".join(stderr), exit_code=exit_code)
 
     async def _execute_list(
         self,
@@ -254,6 +259,21 @@ class ShellExecutor:
             stderr="".join(accumulated_stderr),
             exit_code=result.exit_code,  # Exit code of last executed command
         )
+
+
+def _unsupported(node: bashlex.ast.node) -> str | None:
+    """Error message if a node contains syntax the executor can't run."""
+    match node.kind:  # ty: ignore[missing-attribute]
+        case "command" | "operator" | "pipe" | "reservedword":
+            return None
+        case "pipeline" | "list":
+            errors = (_unsupported(part) for part in node.parts)  # ty: ignore[missing-attribute]
+            return next(filter(None, errors), None)
+        case "compound":
+            # For now, don't support compound commands (if/for/while)
+            return "Compound commands (if/for/while) not supported"
+        case kind:
+            return f"Unknown node kind: {kind}"
 
 
 def _normalize_result(result: Any) -> CommandResult:

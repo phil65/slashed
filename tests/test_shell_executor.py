@@ -3,6 +3,7 @@
 import pytest
 
 from slashed import (
+    Command,
     CommandContext,
     CommandResult,
     CommandStore,
@@ -229,3 +230,79 @@ if __name__ == "__main__":
     import pytest
 
     pytest.main([__file__, "-vv"])
+
+
+@pytest.fixture
+def ran(store: CommandStore) -> list[str]:
+    """Texts the `mark` command ran with."""
+    texts: list[str] = []
+
+    async def mark(ctx: CommandContext[None], text: str) -> CommandResult:
+        texts.append(text)
+        return CommandResult(stdout=f"{text}\n", exit_code=1 if text == "bad" else 0)
+
+    store.register_command(Command(mark, name="mark"))
+    return texts
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "(mark a) && mark b",
+        "{ mark a; } && mark b",
+        "if mark a; then mark c; fi && mark b",
+        "mark a && (mark b)",
+        "(mark a) || mark b",
+        "(mark a) | cat",
+        "mark a && { mark b; } | cat",
+        "mark a\n(mark b)",
+    ],
+)
+async def test_compound_commands_reject_the_whole_line(
+    store: CommandStore, ran: list[str], line: str
+) -> None:
+    result = await store.execute_shell(line, store.create_context(None))
+    assert ran == []
+    assert result.exit_code == 1
+    assert "not supported" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("line", "expected", "exit_code"),
+    [
+        ("! mark ok && mark b", ["ok"], 1),
+        ("! mark bad && mark b", ["bad", "b"], 0),
+        ("! mark ok || mark b", ["ok", "b"], 0),
+        ("! mark ok | mark bad", ["ok", "bad"], 0),
+        ("! ! mark ok", ["ok"], 0),
+    ],
+)
+async def test_negation(
+    store: CommandStore, ran: list[str], line: str, expected: list[str], exit_code: int
+) -> None:
+    result = await store.execute_shell(line, store.create_context(None))
+    assert ran == expected
+    assert result.exit_code == exit_code
+
+
+async def test_lines_add_up(store: CommandStore) -> None:
+    ctx = store.create_context(None)
+    result = await store.execute_shell("echo a\n\n# comment\necho b; echo c", ctx)
+    assert (result.stdout, result.exit_code) == ("a\nb\nc\n", 0)
+    result = await store.execute_shell("nope\necho ok", ctx)
+    assert (result.stdout, result.exit_code) == ("ok\n", 0)
+    assert "Unknown command: nope" in result.stderr
+    assert (await store.execute_shell("echo ok\nnope", ctx)).exit_code == 127  # noqa: PLR2004
+
+
+@pytest.mark.parametrize("line", ["", "  ", "\n", "# note", "# a\n  # b\n"])
+async def test_nothing_to_run(store: CommandStore, line: str) -> None:
+    result = await store.execute_shell(line, store.create_context(None))
+    assert result == CommandResult()
+
+
+@pytest.mark.parametrize("line", ["echo $((1+2))", "case a in b) echo c;; esac"])
+async def test_unsupported_syntax_is_an_error_result(store: CommandStore, line: str) -> None:
+    result = await store.execute_shell(line, store.create_context(None))
+    assert result.exit_code == 1
+    assert "not supported" in result.stderr
