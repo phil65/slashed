@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from unittest.mock import MagicMock
 
+from prompt_toolkit.document import Document
 import pytest
 
 from slashed.base import CommandContext, OutputWriter
@@ -458,3 +459,68 @@ async def test_active_route_context_is_only_used_for_allowed_commands(
     with router.temporary_context(other):
         await router.execute("spy", output)
     assert used == [db_context, router.global_context, other]
+
+
+@pytest.mark.parametrize("make", [dict, list], ids=["dict", "list"])
+async def test_empty_active_context_is_used(make: type[dict[str, Any] | list[Any]]):
+    """An empty context is a context: only without one, commands get the global context."""
+    used: list[object] = []
+
+    async def spy(ctx: CommandContext[Any]) -> None:
+        used.append(ctx.data)
+
+    store = CommandStore()
+    store.add_command("spy", spy)
+    store.add_command("set", spy)
+    global_context, route_context, session = make(), make(), make()
+    router = CommandRouter[Any, Any](global_context, store)
+    router.add_route("vars", route_context, allowed_commands={"set"})
+    output = _TestOutputWriter()
+
+    router.set_active_context(session)
+    await router.execute("spy", output)
+    # An equal context is not that of the route
+    with pytest.raises(CommandError, match="Command 'set' requires a route prefix"):
+        await router.execute("set", output)
+    assert [route.active for route in router.list_routes()] == [False]
+    with router.temporary_context(route_context):
+        await router.execute("set", output)
+        await router.execute("spy", output)
+        assert [route.active for route in router.list_routes()] == [True]
+    router.set_active_context(None)
+    await router.execute("spy", output)
+
+    expected = [session, route_context, global_context, global_context]
+    assert [id(context) for context in used] == [id(context) for context in expected]
+
+
+async def test_completers_get_an_empty_active_context():
+    used: list[object] = []
+
+    async def complete(context: CompletionContext[Any]) -> list[str]:
+        used.append(context.command_context.data)
+        return []
+
+    store = CommandStore()
+    store.add_command("spy", lambda: None, completer=CallbackCompleter(complete))
+    router = CommandRouter[Any, Any]({"env": "global"}, store)
+    session: dict[str, Any] = {}
+    router.set_active_context(session)
+    for line in ("spy", "spy "):
+        context = CompletionContext[Any](Document(line), store.create_context(None))
+        assert [item.kind async for item in router.get_completions(context)] in ([], ["command"])
+    assert used
+    assert all(data is session for data in used)
+
+
+async def test_active_route_is_the_one_with_the_context(
+    router: CommandRouter[GlobalContext, DbContext | FsContext],
+):
+    """If the contexts of two routes are equal, the allow-list of the active one counts."""
+    first, second = (FsContext(base_path="/data") for _ in range(2))
+    router.add_route("first", first, allowed_commands={"read"})
+    router.add_route("second", second, allowed_commands={"test"})
+    with router.temporary_context(second):
+        assert router._parse_route_internal("test").context is second
+        with pytest.raises(CommandError, match="Command 'read' requires a route prefix"):
+            router._parse_route_internal("read")

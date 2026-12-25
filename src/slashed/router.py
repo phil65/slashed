@@ -1,5 +1,6 @@
 """Command routing system."""
 
+from collections.abc import MutableMapping, MutableSequence, MutableSet
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -189,7 +190,7 @@ class CommandRouter[TGlobalContext, TRouteContext]:
             RouteInfo(
                 prefix=route.prefix,
                 description=route.description,
-                active=route.context == self._active_context,
+                active=_is_same_context(route.context, self._active_context),
             )
             for route in self._routes.values()
         ]
@@ -202,7 +203,7 @@ class CommandRouter[TGlobalContext, TRouteContext]:
         """
         await output.print("\nAvailable routes:")
         for route in self._routes.values():
-            active = " (active)" if route.context == self._active_context else ""
+            active = " (active)" if _is_same_context(route.context, self._active_context) else ""
             await output.print(f"@{route.prefix}: {route.description}{active}")
 
     def _parse_route_internal(self, command: str) -> ParsedRoute[TGlobalContext | TRouteContext]:
@@ -210,21 +211,18 @@ class CommandRouter[TGlobalContext, TRouteContext]:
         if not command.startswith("@"):
             command_name = _command_name(command)
             active = self._active_context
-            if active:
-                for route in self._routes.values():
-                    if route.context == active:
-                        if route.can_execute(command_name):
-                            return ParsedRoute[TGlobalContext | TRouteContext](
-                                context=active,
-                                command=command,
-                            )
-                        # The active route doesn't allow the command
-                        active = None
-                        break
+            if active is not None and (route := self._find_route(active)):
+                if route.can_execute(command_name):
+                    return ParsedRoute[TGlobalContext | TRouteContext](
+                        context=active,
+                        command=command,
+                    )
+                # The active route doesn't allow the command
+                active = None
 
             self._check_needs_no_route(command_name)
             return ParsedRoute[TGlobalContext | TRouteContext](
-                context=active or self.global_context,
+                context=self.global_context if active is None else active,
                 command=command,
             )
 
@@ -252,6 +250,13 @@ class CommandRouter[TGlobalContext, TRouteContext]:
             command=rest,
             route=unified_route,
         )
+
+    def _find_route(self, context: TRouteContext) -> Route[TRouteContext] | None:
+        """The route a context belongs to: the one with this object, else with an equal one."""
+        routes = self._routes.values()
+        if found := next((route for route in routes if route.context is context), None):
+            return found
+        return next((route for route in routes if _is_same_context(route.context, context)), None)
 
     def _check_needs_no_route(self, command_name: str) -> None:
         """Raise a CommandError if the command is restricted to a route."""
@@ -424,8 +429,9 @@ class CommandRouter[TGlobalContext, TRouteContext]:
                             )
             else:
                 output = context.command_context.output if context.has_command_context() else None
+                active = self._active_context
                 active_ctx = self.commands.create_context(
-                    self._active_context or self.global_context, output_writer=output
+                    self.global_context if active is None else active, output_writer=output
                 )
                 for cmd in self.commands.list_commands(ctx=active_ctx):
                     # In global context, only show commands not restricted to routes
@@ -442,6 +448,18 @@ class CommandRouter[TGlobalContext, TRouteContext]:
         except CommandError:
             # Ignore routing errors during completion
             pass
+
+
+def _is_same_context(context: object, other: object) -> bool:
+    """Whether two contexts are the same one.
+
+    Equal dicts, lists and sets are not: those of two sessions are, as long as both are empty.
+    """
+    if context is other:
+        return True
+    if isinstance(context, MutableMapping | MutableSequence | MutableSet):
+        return False
+    return context == other
 
 
 def _command_name(command: str) -> str:
