@@ -2,12 +2,34 @@
 
 from abc import ABC, abstractmethod
 import annotationlib
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    MutableSequence,
+    MutableSet,
+    Sequence,
+    Set as AbstractSet,
+)
 from dataclasses import dataclass, field
+from enum import Enum
 from functools import partial
 import inspect
 import shlex
-from typing import TYPE_CHECKING, Annotated, Any, Protocol, get_args, get_origin, get_type_hints
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    Protocol,
+    TypeAliasType,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
 
 from slashed.annotations import Short
 from slashed.completion import CompletionProvider
@@ -390,14 +412,50 @@ _TRUE_WORDS = frozenset({"true", "1", "yes", "on"})
 _FALSE_WORDS = frozenset({"false", "0", "no", "off"})
 
 
+type _CollectionType = type[list[Any] | tuple[Any, ...] | set[Any] | frozenset[Any]]
+
+_COLLECTIONS: dict[Any, _CollectionType] = {
+    list: list,
+    Sequence: list,
+    MutableSequence: list,
+    Collection: list,
+    Iterable: list,
+    tuple: tuple,
+    set: set,
+    AbstractSet: set,
+    MutableSet: set,
+    frozenset: frozenset,
+}
+"""Annotations of parameters which take several values -> what they get."""
+
+
+def _unwrap_hint(hint: Any) -> Any:
+    """The type itself for `Annotated[...]` and `type` aliases."""
+    while True:
+        if get_origin(hint) is Annotated:
+            hint = get_args(hint)[0]
+        elif isinstance(hint, TypeAliasType):
+            # FORWARDREF: the alias may use names that only exist under TYPE_CHECKING
+            hint = annotationlib.call_evaluate_function(
+                hint.evaluate_value, annotationlib.Format.FORWARDREF
+            )
+        else:
+            return hint
+
+
+def _collection_type(hint: Any) -> _CollectionType | None:
+    """What a parameter gets which takes several values, None for other ones."""
+    origin = get_origin(hint) or hint
+    return _COLLECTIONS.get(origin) if isinstance(origin, type) else None
+
+
 def _is_bool_hint(hint: Any) -> bool:
     """Whether a type hint is `bool` (also `Annotated[bool, ...]`, `bool | None`)."""
-    if get_origin(hint) is Annotated:
-        hint = get_args(hint)[0]
+    hint = _unwrap_hint(hint)
     if hint is bool or hint == "bool":
         return True
-    if get_origin(hint) is not None:
-        return [t for t in get_args(hint) if t is not type(None)] == [bool]
+    if get_origin(hint) is Union:  # Also `bool | None`
+        return [_unwrap_hint(t) for t in get_args(hint) if t is not type(None)] == [bool]
     return False
 
 
@@ -423,7 +481,7 @@ def _to_bool(value: str) -> bool:
     raise ValueError(msg)
 
 
-def _coerce_value(value: str, annotation: Any, param_name: str) -> Any:
+def _coerce_value(value: str, annotation: Any, param_name: str) -> Any:  # noqa: PLR0911
     """Coerce a string value to its annotated type.
 
     Args:
@@ -441,22 +499,17 @@ def _coerce_value(value: str, annotation: Any, param_name: str) -> Any:
     if annotation is inspect.Parameter.empty or not isinstance(value, str):
         return value
 
-    # Unwrap Annotated types to get the actual type
+    annotation = _unwrap_hint(annotation)
     origin = get_origin(annotation)
-    if origin is Annotated:
-        annotation = get_args(annotation)[0]  # First arg is the actual type
-        origin = get_origin(annotation)  # Re-check origin for the unwrapped type
-
-    # Handle Optional/Union types - extract the non-None type
-    if origin is type(None):
-        return value
-
-    # For Union types (including Optional), try the first non-None type
-    if origin is not None:
-        type_args = get_args(annotation)
-        non_none_types = [t for t in type_args if t is not type(None)]
-        if non_none_types:
-            annotation = non_none_types[0]
+    if origin is Literal:
+        return _coerce_literal(value, get_args(annotation), param_name)
+    if origin is Union:  # Also `A | B`
+        return _coerce_union(value, get_args(annotation), param_name)
+    if collection := _collection_type(annotation):
+        item_types = get_args(annotation) or (str,)
+        if collection is tuple and len(item_types) > 1 and item_types[1] is not ...:
+            return value  # `tuple[int, str]`: one word can't be all of its items
+        return collection([_coerce_value(value, item_types[0], param_name)])
 
     try:
         # Handle basic types (check both type and string annotation for PEP 563 compatibility)
@@ -466,7 +519,7 @@ def _coerce_value(value: str, annotation: Any, param_name: str) -> Any:
             return float(value)
         if annotation is bool or annotation == "bool":
             return _to_bool(value)
-        # For str, Literal types, or other complex types, return as-is
+        # For str or other complex types, return as-is
     except (ValueError, TypeError) as e:
         ann_name = (
             annotation
@@ -476,6 +529,51 @@ def _coerce_value(value: str, annotation: Any, param_name: str) -> Any:
         msg = f"Cannot convert '{value}' to {ann_name} for parameter '{param_name}': {e}"
         raise CommandError(msg) from e
     return value
+
+
+def _coerce_literal(value: str, choices: tuple[Any, ...], param_name: str) -> Any:
+    """Get the choice of a `Literal` a word stands for.
+
+    Raises:
+        CommandError: If it is none of the choices
+    """
+    words: list[str] = []
+    for choice in choices:
+        if choice is None:
+            continue
+        if isinstance(choice, bool):
+            if value.lower() in (_TRUE_WORDS if choice else _FALSE_WORDS):
+                return choice
+            word = str(choice).lower()
+        else:
+            word = str(choice.value if isinstance(choice, Enum) else choice)
+            if value == word:
+                return choice
+        words.append(word)
+    msg = f"Invalid value '{value}' for parameter '{param_name}': expected one of {words}"
+    raise CommandError(msg)
+
+
+def _coerce_union(value: str, types: tuple[Any, ...], param_name: str) -> Any:
+    """Convert a word to the first type of a union it fits.
+
+    Raises:
+        CommandError: If it fits none of them
+    """
+    types = tuple(_unwrap_hint(t) for t in types if t is not type(None))
+    # Every word is a list of one item: only if nothing else takes it (`list[int] | int`)
+    types = tuple(sorted(types, key=lambda t: _collection_type(t) is not None))
+    errors: list[CommandError] = []
+    for typ in types:
+        try:
+            return _coerce_value(value, typ, param_name)
+        except CommandError as e:
+            errors.append(e)
+    if len(errors) == 1:
+        raise errors[0]
+    names = " | ".join(t.__name__ if isinstance(t, type) else str(t) for t in types)
+    msg = f"Cannot convert '{value}' to {names} for parameter '{param_name}'"
+    raise CommandError(msg)
 
 
 def _get_resolved_hints(func: Callable[..., Any]) -> dict[str, Any]:

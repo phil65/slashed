@@ -235,7 +235,9 @@ parameters in order; flags set a parameter by name (keyword-only parameters need
 - `-p 9000` with a shorthand: `port: Annotated[int, Short("p")] = 8080`
 
 Values are converted to the annotated `int`, `float` or `bool` (`true`, `1`, `yes`, `on`
-are true, `false`, `0`, `no`, `off` false, anything else is an error). `/cmd --help`
+are true, `false`, `0`, `no`, `off` false, anything else is an error). For a union like
+`int | str`, the first type which fits is used. A `Literal` only takes its choices, and a
+`list`, `tuple` or `set` gets the value as its only item. `/cmd --help`
 shows the command's help unless the command has a `help` parameter itself.
 
 ### Alternative Registration Methods
