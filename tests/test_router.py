@@ -524,3 +524,23 @@ async def test_active_route_is_the_one_with_the_context(
         assert router._parse_route_internal("test").context is second
         with pytest.raises(CommandError, match="Command 'read' requires a route prefix"):
             router._parse_route_internal("read")
+
+
+async def test_equal_active_dict_belongs_to_the_route():
+    """An app may build the context again: the allow-list still counts."""
+    used: list[object] = []
+
+    async def spy(ctx: CommandContext[Any]) -> None:
+        used.append(ctx.data)
+
+    store = CommandStore()
+    store.add_command("read", spy)
+    store.add_command("drop", spy)
+    router = CommandRouter[Any, Any]({"env": "global"}, store)
+    router.add_route("db", {"conn": "x"}, allowed_commands={"read"})
+    output = _TestOutputWriter()
+    with router.temporary_context({"conn": "x"}):
+        assert [route.active for route in router.list_routes()] == [True]
+        await router.execute("read", output)
+        await router.execute("drop", output)
+    assert used == [{"conn": "x"}, {"env": "global"}]

@@ -453,13 +453,13 @@ class CommandRouter[TGlobalContext, TRouteContext]:
 def _is_same_context(context: object, other: object) -> bool:
     """Whether two contexts are the same one.
 
-    Equal dicts, lists and sets are not: those of two sessions are, as long as both are empty.
+    Two empty dicts, lists or sets are not: those of two sessions are equal until they are filled.
     """
     if context is other:
         return True
-    if isinstance(context, MutableMapping | MutableSequence | MutableSet):
+    if isinstance(context, MutableMapping | MutableSequence | MutableSet) and not context:
         return False
-    return context == other
+    return bool(context == other)
 
 
 def _command_name(command: str) -> str:
