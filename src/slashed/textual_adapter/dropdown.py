@@ -17,11 +17,12 @@ class CompletionOption(Option):
     """An option in the completion dropdown."""
 
     def __init__(self, completion: CompletionItem) -> None:
-        display = Text.from_markup(f"[blue]{completion.text}[/]")
+        display = Text.assemble((completion.text, "blue"))
         if completion.metadata:
             # Only use first line of metadata
             first_line = utils.get_first_line(completion.metadata) or ""
-            display.append_text(Text.from_markup(f" - [green]{first_line}[/]"))
+            display.append(" - ")
+            display.append(first_line, style="green")
         super().__init__(display)
         self.completion = completion
 

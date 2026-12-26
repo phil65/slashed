@@ -113,6 +113,17 @@ async def test_dropdown_is_next_to_the_line(widget: type[_Widget], count: int, *
         assert (region.bottom if at_bottom else region.y - 1) == line
 
 
+async def test_dropdown_keeps_markup_in_choices_and_descriptions(widget: type[_Widget]):
+    choice = "report[bold]1[/bold].txt"
+    choices = ChoiceCompleter({choice: "[italic]Draft[/italic]\nSecond line"})
+    app = _App(widget, choices)
+    async with app.run_test() as pilot:
+        app.type("/log rep")
+        await pilot.pause()
+        option = app.input._dropdown.get_option_at_index(0)
+        assert str(option.prompt) == f"{choice} - [italic]Draft[/italic]"
+
+
 async def test_dropdown_above_the_line_has_room_for_wrapped_options():
     long = "A description which takes more than one line in this terminal"
     app = _App(CommandInput, ChoiceCompleter({"a": long, "ab": long}), at_bottom=True)
