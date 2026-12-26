@@ -839,10 +839,23 @@ def _underscore_kwargs(
     return result
 
 
+def _is_argument_hint(hint: Any) -> bool:
+    """Whether a type hint is for a value from the command line (`str`, `int | None`, ...)."""
+    hint = _unwrap_hint(hint)
+    if get_origin(hint) is Union:
+        return all(_is_argument_hint(t) for t in get_args(hint) if t is not type(None))
+    return (
+        hint in (str, int, float, bool)
+        or get_origin(hint) is Literal
+        or _collection_type(hint) is not None
+    )
+
+
 def _is_context_param(param_name: str, func: Callable[..., Any] | None = None) -> bool:
     """Determine if a parameter is likely a context parameter.
 
-    Uses type hints if available, falls back to name-based detection.
+    Uses type hints if available, falls back to name-based detection: a parameter named
+    `ctx` or `context`, unless its type is that of an argument (`context: str`).
     """
     if func is not None:
         target = func
@@ -860,6 +873,8 @@ def _is_context_param(param_name: str, func: Callable[..., Any] | None = None) -
                     isinstance(origin, type) and issubclass(origin, CommandContext)
                 ):
                     return True
+                if _is_argument_hint(hint):
+                    return False
         except TypeError, AttributeError, NameError:
             # Handle cases where type hints can't be resolved
             pass

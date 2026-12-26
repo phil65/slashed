@@ -767,3 +767,50 @@ async def test_double_dash_passes_flag_like_words_and_help_positionally(store: C
     assert result.exit_code == 0
     assert "--hello" in result.stdout
     assert "--there" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "hint", [str, int | None, Annotated[str, Short("c")], Literal["a", "7"], list[str]]
+)
+async def test_context_as_the_name_of_an_argument(hint: Any) -> None:
+    def use(context, namespace: str = "default"):
+        got.append((context, namespace))
+
+    use.__annotations__["context"] = hint
+    got: list[Any] = []
+    command = Command(use)
+    assert command.usage == "<context> [--namespace <value>]"
+    store = CommandStore()
+    store.register_command(command)
+    ctx = store.create_context(None)
+    await store.execute_command("use 7", ctx)
+    await store.execute_command("use --context 7 --namespace x", ctx)
+    value = {int | None: 7, list[str]: ["7"]}.get(hint, "7")
+    assert got == [(value, "default"), (value, "x")]
+
+
+async def test_context_by_name() -> None:
+    type Ctx = CommandContext[Any]
+
+    def plain(ctx, word: str):
+        got.append((ctx, word))
+
+    def loose(context: Any, word: str):
+        got.append((context, word))
+
+    def alias(context: Ctx, word: str):
+        got.append((context, word))
+
+    def union(ctx: CommandContext[int] | CommandContext[str], word: str):
+        got.append((ctx, word))
+
+    def other(ctx: "Unknown", word: str):  # noqa: F821, UP037
+        got.append((ctx, word))
+
+    got: list[Any] = []
+    store = CommandStore()
+    ctx = store.create_context(None)
+    for func in (plain, loose, alias, union, other):
+        store.register_command(Command(func))
+        await store.execute_command(f"{func.__name__} x", ctx)
+    assert got == [(ctx, "x")] * 5
