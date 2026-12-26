@@ -860,3 +860,32 @@ def test_flags_with_a_new_type_or_a_generic_alias() -> None:
         pass
 
     assert bool_flags(func) == {"a", "b"}
+
+
+async def test_a_repeated_flag_fills_a_list() -> None:
+    async def tag(
+        ctx: CommandContext[Any],
+        *,
+        name: Annotated[list[str], Short("n")] = [],  # noqa: B006
+        ids: set[int] | None = None,
+        either: int | list[int] = 0,
+        level: int = 0,
+        **rest: str,
+    ) -> None:
+        got.append((name, ids, either, level, rest))
+
+    got: list[Any] = []
+    store = CommandStore()
+    store.register_command(Command(tag))
+    ctx = store.create_context(None)
+    await store.execute_command("tag --name a --name=b --name 'c d' --ids 1 --ids 2", ctx)
+    await store.execute_shell("tag -n a -n b --either 1 --either 2", ctx)
+    # One value for the others: the last one
+    await store.execute_command("tag --level 1 --level 2 --either 3 --x a --x b", ctx)
+    assert got == [
+        (["a", "b", "c d"], {1, 2}, 0, 0, {}),
+        (["a", "b"], None, [1, 2], 0, {}),
+        ([], None, 3, 2, {"x": "b"}),
+    ]
+    with pytest.raises(CommandError, match="Cannot convert 'x' to int"):
+        await store.execute_command("tag --ids x --ids 2", ctx)

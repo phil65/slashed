@@ -422,6 +422,23 @@ def extract_usage_params(func: Callable[..., Any], *, skip_first: bool = False) 
     return usage_params
 
 
+class _RepeatedValue(str):
+    """The last value of an option that is given several times, and all of them in ``words``."""
+
+    __slots__ = ("words",)
+    words: list[str]
+
+
+def _add_option(kwargs: dict[str, str], key: str, value: str) -> None:
+    if key in kwargs:
+        previous = kwargs[key]
+        words = previous.words if isinstance(previous, _RepeatedValue) else [previous]
+        repeated = _RepeatedValue(value)
+        repeated.words = [*words, value]
+        value = repeated
+    kwargs[key] = value
+
+
 _TRUE_WORDS = frozenset({"true", "1", "yes", "on"})
 _FALSE_WORDS = frozenset({"false", "0", "no", "off"})
 
@@ -541,7 +558,8 @@ def _coerce_value(value: str, annotation: Any, param_name: str) -> Any:  # noqa:
         item_types = get_args(annotation) or (str,)
         if collection is tuple and len(item_types) > 1 and item_types[1] is not ...:
             return value  # `tuple[int, str]`: one word can't be all of its items
-        return collection([_coerce_value(value, item_types[0], param_name)])
+        words = value.words if isinstance(value, _RepeatedValue) else [value]
+        return collection([_coerce_value(word, item_types[0], param_name) for word in words])
 
     try:
         # Handle basic types (check both type and string annotation for PEP 563 compatibility)
@@ -593,8 +611,10 @@ def _coerce_union(value: str, types: tuple[Any, ...], param_name: str) -> Any:
         CommandError: If it fits none of them
     """
     types = tuple(_unwrap_hint(t) for t in types if t is not type(None))
-    # Every word is a list of one item: only if nothing else takes it (`list[int] | int`)
-    types = tuple(sorted(types, key=lambda t: _collection_type(t) is not None))
+    # Every word is a list of one item: only if nothing else takes it (`list[int] | int`),
+    # or if there are several words
+    several = isinstance(value, _RepeatedValue)
+    types = tuple(sorted(types, key=lambda t: (_collection_type(t) is not None) != several))
     errors: list[CommandError] = []
     for typ in types:
         try:
@@ -982,7 +1002,8 @@ def split_args(
     short flags (``-x``) from the next word. Boolean flags (``flags``) take the next
     word only if it is a boolean word (``true``, ``no``, ...): ``--force`` alone
     means ``true``, ``--no-force`` means ``false``. A bare ``--`` ends flag parsing
-    and treats all remaining words as positional arguments.
+    and treats all remaining words as positional arguments. If a flag is repeated, the last
+    value counts, but a parameter for a list gets all of them.
 
     Args:
         words: The words after the command name
@@ -1005,7 +1026,7 @@ def split_args(
         if is_long and "=" in part:
             # Long-form argument with inline value: --name=value
             key, _, value = part[2:].partition("=")
-            kwargs[key] = value
+            _add_option(kwargs, key, value)
             i += 1
         elif is_long or (part.startswith("-") and len(part) == 2 and part[1].isalpha()):  # noqa: PLR2004
             # --name value / -x value (short flags are stored with their single char key)
@@ -1021,7 +1042,7 @@ def split_args(
                 kwargs[negated] = "false"
                 i += 1
             elif i + 1 < len(words):
-                kwargs[key] = words[i + 1]
+                _add_option(kwargs, key, words[i + 1])
                 i += 2
             elif strict:
                 msg = f"Missing value for argument: {part}"
