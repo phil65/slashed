@@ -304,20 +304,23 @@ class KeywordCompleter(CompletionProvider):
         """Get keyword completions."""
         word = context.current_word
 
+        args = context.command_args
+        pos = context.arg_position
+        current = args[pos] if pos < len(args) else ""
+        inline = current.startswith("--") and "=" in current
+
         # Complete keyword names
-        if word.startswith("--"):
+        if not inline and word.startswith("--"):
             prefix = word[2:]
             for name, desc in self.keywords.items():
                 if name.startswith(prefix):
                     yield CompletionItem(f"--{name}", metadata=str(desc), kind="keyword")
             return
 
-        # Complete keyword values if provider exists
-        if self.value_provider and context.arg_position > 0:
-            prev_arg = context.command_args[context.arg_position - 1]
-            if prev_arg.startswith("--"):
-                async for item in self.value_provider.get_completions(context):
-                    yield item
+        previous = args[pos - 1] if pos > 0 else ""
+        if self.value_provider and (inline or (previous.startswith("--") and "=" not in previous)):
+            async for item in self.value_provider.get_completions(context):
+                yield item
 
 
 class ChainedCompleter(CompletionProvider):

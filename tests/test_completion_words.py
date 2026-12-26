@@ -196,3 +196,10 @@ async def test_prompt_toolkit_completes_the_second_value():
         Document("/tags alpha,be"), complete_event=None
     )
     assert [(c.text, c.start_position) async for c in completions] == [("alpha,beta", -8)]
+
+
+async def test_inline_keyword_values():
+    completer = KeywordCompleter({"level": ""}, ChoiceCompleter(["low", "high"]))
+    assert await _texts(completer, "/c --level=") == ["low", "high"]
+    assert await _texts(completer, "/c other --level=l") == ["low"]
+    assert await _texts(completer, "/c --level=low ") == []
