@@ -7,6 +7,7 @@ from slashed import (
     CommandContext,
     CommandResult,
     CommandStore,
+    ExitCommandError,
     ShellExecutor,
     SlashedCommand,
 )
@@ -306,3 +307,24 @@ async def test_unsupported_syntax_is_an_error_result(store: CommandStore, line: 
     result = await store.execute_shell(line, store.create_context(None))
     assert result.exit_code == 1
     assert "not supported" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr"),
+    [
+        ("exit", "", ""),
+        ("exit ; echo after", "", ""),
+        ("exit || echo after", "", ""),
+        ("exit\necho after", "", ""),
+        ("echo a\necho b ; echo c && exit ; echo after", "a\nb\nc\n", ""),
+        ("nope ; nope | exit", "", "Unknown command: nopeUnknown command: nope"),
+        ("echo a | exit", "", ""),
+    ],
+)
+async def test_exit_ends_the_line(line: str, stdout: str, stderr: str) -> None:
+    store = CommandStore()
+    store.register_builtin_commands()
+    store.register_command(EchoCommand)
+    with pytest.raises(ExitCommandError) as caught:
+        await store.execute_shell(line, store.create_context(None))
+    assert caught.value.result == CommandResult(stdout=stdout, stderr=stderr)

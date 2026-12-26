@@ -520,6 +520,9 @@ result = await store.execute_shell("greet Alice && greet Bob", ctx)
 print(result.exit_code)
 ```
 
+A command that asks to exit (`/exit`) raises an `ExitCommandError`, like with
+`execute_command`; its `result` has the output of the commands before it.
+
 
 
 ### Textual App
