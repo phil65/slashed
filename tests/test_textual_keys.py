@@ -26,3 +26,25 @@ async def test_typing_into_command_widgets(widget_cls: type) -> None:
         await pilot.pause()
         widget = app.query_one(widget_cls)
         assert (widget.value if widget_cls is CommandInput else widget.text) == "ab"
+
+
+async def test_up_and_down_move_the_cursor_between_lines() -> None:
+    class _App(App[None]):
+        def compose(self) -> ComposeResult:
+            yield CommandTextArea(output_id="main-output")
+            yield Static(id="main-output")
+
+    app = _App()
+    async with app.run_test() as pilot:
+        widget = app.query_one(CommandTextArea)
+        widget.focus()
+        await pilot.press(*"one", "enter", *"two", "up", "X", "down", "Y")
+        assert widget.text == "oneX\ntwoY"
+        # An open dropdown takes the keys
+        widget.text = ""
+        await pilot.press("/")
+        await pilot.pause()
+        assert widget._dropdown.highlighted == 0
+        await pilot.press("down", "down", "up")
+        assert widget._dropdown.highlighted == 1
+        assert widget.cursor_location == (0, 1)

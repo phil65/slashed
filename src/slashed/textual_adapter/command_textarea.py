@@ -196,16 +196,20 @@ class CommandTextArea[TContext](TextArea, CommandWidgetMixin[TContext]):  # type
         return []
 
     def action_navigate_up(self) -> None:
-        """Move selection up in dropdown."""
+        """Move selection up in dropdown, the cursor if it's closed."""
         if self._showing_dropdown and self._dropdown.option_count:
             self._dropdown.action_cursor_up()
             self._selection_moved = True
+        else:
+            self.action_cursor_up()
 
     def action_navigate_down(self) -> None:
-        """Move selection down in dropdown."""
+        """Move selection down in dropdown, the cursor if it's closed."""
         if self._showing_dropdown and self._dropdown.option_count:
             self._dropdown.action_cursor_down()
             self._selection_moved = True
+        else:
+            self.action_cursor_down()
 
     def action_accept_completion(self) -> None:
         """Accept the currently selected completion."""
