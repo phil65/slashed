@@ -5,7 +5,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from slashed.base import Command, CommandContext, parse_command
+from slashed.base import Command, CommandContext, parse_command, split_words
+from slashed.completion import split_typed_line
 from slashed.exceptions import CommandError
 from slashed.store import CommandStore
 
@@ -260,11 +261,25 @@ async def test_command_from_raw_sync(store: CommandStore, context: CommandContex
         ("note the dogs' bowl", ["the", "dogs'", "bowl"]),
         ("note \"it's quoted\" isn't it", ["it's quoted", "isn't", "it"]),
         ("note 'single quoted' text", ["single quoted", "text"]),
+        ("note don't worry, it's fine", ["don't", "worry,", "it's", "fine"]),
+        ("note the dogs' bowl, the cats' toys", ["the", "dogs'", "bowl,", "the", "cats'", "toys"]),
+        ("note 'a b' it's 'c d'", ["a b", "it's", "c d"]),
+        ("note 'don't do' it", ["don't do", "it"]),
+        (r"note 'it'\''s' ok", ["it's", "ok"]),
+        ("note 'a' 'b'", ["a", "b"]),
+        ("note x\\ y's 2's", ["x y's", "2's"]),
     ],
 )
 def test_parse_command_apostrophes_in_text(line: str, args: list[str]):
     # Natural-language arguments with an apostrophe failed: "No closing quotation".
     assert parse_command(line).args.args == args
+    # Completions see the same words
+    assert [word.text for word in split_typed_line(line)[1:]] == args
+
+
+def test_quotes_after_other_characters_group_words() -> None:
+    line = "note --name='a b' (x='c d') \"it's\"''"
+    assert split_words(line) == ["note", "--name=a b", "(x=c d)", "it's"]
 
 
 async def test_execute_command_with_apostrophe(store: CommandStore, context: CommandContext):

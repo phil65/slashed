@@ -34,7 +34,7 @@ from typing import (
 )
 
 from slashed.annotations import Short
-from slashed.completion import CompletionProvider
+from slashed.completion import CompletionProvider, is_apostrophe
 from slashed.events import CommandOutputEvent, handle_event
 from slashed.exceptions import CommandError
 
@@ -927,15 +927,16 @@ def parse_command(cmd_str: str, *, flags: Collection[str] = ()) -> ParsedCommand
 def split_words(text: str) -> list[str]:
     """Split a command line into words like a POSIX shell (quotes group words).
 
-    A line with an unmatched single quote is split again with single quotes taken
-    literally, so natural-language arguments work: `note don't forget` gives
-    `["note", "don't", "forget"]`. Double quotes still group words then.
+    Apostrophes are text, so natural-language arguments work: `note don't forget` gives
+    `["note", "don't", "forget"]` (see `is_apostrophe`). A line with an unmatched single
+    quote is split again with single quotes taken literally. Double quotes still group
+    words then.
 
     Raises:
         CommandError: If the line can't be split (e.g. an unclosed double quote)
     """
     try:
-        return shlex.split(text)
+        return shlex.split(_escape_apostrophes(text))
     except ValueError as e:
         error = e
     lexer = shlex.shlex(text, posix=True)
@@ -947,6 +948,26 @@ def split_words(text: str) -> list[str]:
     except ValueError:
         msg = f"Invalid command syntax: {error}"
         raise CommandError(msg) from error
+
+
+def _escape_apostrophes(text: str) -> str:
+    result: list[str] = []
+    quote = ""
+    escaped = False
+    for pos, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif is_apostrophe(text, pos, quote):
+            result.append(r"'\''" if quote else r"\'")
+            continue
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif char == quote:
+            quote = ""
+        elif not quote and char in {"'", '"'}:
+            quote = char
+        result.append(char)
+    return "".join(result)
 
 
 def split_args(

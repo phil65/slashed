@@ -225,7 +225,8 @@ Use the **SlashedCommand style** when:
 
 ### Arguments
 
-Words are split like a shell does (quotes group words). Positional words fill the
+Words are split like a shell does (quotes group words), but an apostrophe after a letter is
+text: `/note don't worry, it's fine`. Positional words fill the
 parameters in order; flags set a parameter by name (keyword-only parameters need them):
 
 - `--port 9000` or `--port=9000`

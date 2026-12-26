@@ -37,6 +37,26 @@ class TypedWord:
     """The whole word, without quotes"""
 
 
+def is_apostrophe(line: str, pos: int, quote: str) -> bool:
+    """Whether the character at ``pos`` is an apostrophe, which doesn't group words.
+
+    A single quote after a letter or digit is one (`don't`, `the users' files`), and it
+    doesn't end a quoted text either if there is also one after it (`'don't'`).
+
+    Args:
+        line: The whole line
+        pos: Index of the character
+        quote: The quote which is open there, or an empty string
+    """
+    return (
+        line[pos] == "'"
+        and quote != '"'
+        and pos > 0
+        and line[pos - 1].isalnum()
+        and (not quote or line[pos + 1 : pos + 2].isalnum())
+    )
+
+
 def split_typed_line(line: str) -> list[TypedWord]:
     """Split a line which may end inside a word or a quoted string.
 
@@ -54,10 +74,12 @@ def split_typed_line(line: str) -> list[TypedWord]:
         value, quote = "", ""
         while pos < len(line) and (quote or not line[pos].isspace()):
             char, following = line[pos], line[pos + 1 : pos + 2]
-            if char == quote:
+            if is_apostrophe(line, pos, quote):
+                value += char
+            elif char == quote:
                 quote = ""
             elif not quote and (
-                # A single one inside a word is an apostrophe, as in `don't`
+                # A single one inside a word doesn't group words, as in `split_words`
                 char == '"' or (char == "'" and (pos == start or "'" in line[pos + 1 :]))
             ):
                 quote = char
