@@ -39,7 +39,8 @@ Python >= 3.14, package in `src/slashed/`.
   `ChoiceCompleter`, `KeywordCompleter`, `MultiValueCompleter`, `EnvVarCompleter`,
   `ChainedCompleter`, `CallbackCompleter`).
 - `src/slashed/output.py`: `DefaultOutputWriter` (rich if installed), `QueueOutputWriter`,
-  `CallbackOutputWriter`, `TransformOutputWriter`.
+  `CallbackOutputWriter`, `TransformOutputWriter`. Writers show messages as plain text; only
+  `Markup` messages are parsed as markup.
 - `src/slashed/events.py`: event dataclasses emitted by the store.
 - `src/slashed/builtin/`: `help_cmd.py` (help, exit) and `system.py` (exec, run, processes,
   sysinfo, kill, env; needs `psutil`, only registered with `enable_system_commands=True`).

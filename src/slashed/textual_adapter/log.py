@@ -19,6 +19,6 @@ class UINotificationHandler(logging.Handler):
         try:
             # Only show debug/info as notifications
             if record.levelno <= logging.INFO:
-                self.widget.notify(self.format(record))
+                self.widget.notify(self.format(record), markup=False)
         except Exception:  # noqa: BLE001
             self.handleError(record)

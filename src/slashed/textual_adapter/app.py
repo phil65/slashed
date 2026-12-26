@@ -6,12 +6,14 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from textual.app import App
 from textual.containers import Container, VerticalScroll
+from textual.content import Content
 from textual.css.query import NoMatches
-from textual.widgets import Input, Label
+from textual.widgets import Input, Label, Static
 
 from slashed.base import OutputWriter
 from slashed.exceptions import ExitCommandError
 from slashed.log import get_logger
+from slashed.output import Markup
 from slashed.store import CommandStore
 from slashed.textual_adapter.suggester import SlashedSuggester
 
@@ -37,6 +39,8 @@ class TextualOutputWriter(OutputWriter):
     - Labels: Direct update of content
     - VerticalScroll/Container: Mount new Label with content
     - Other widgets: Try update() method
+
+    Messages are shown as plain text, `Markup` messages as Textual markup.
     """
 
     def __init__(self, app: App[Any], widget: Widget | None = None) -> None:
@@ -72,7 +76,7 @@ class TextualOutputWriter(OutputWriter):
 
         The message is handled differently based on widget type:
         - For containers (VerticalScroll/Container): Mount new Label
-        - For Label widgets: Update content
+        - For Label and other Static widgets: Update content
         - For other widgets: Try update() method
 
         The widget may be on any open screen: that of the command widget comes first, then
@@ -94,11 +98,17 @@ class TextualOutputWriter(OutputWriter):
             msg = f"No binding found for output: {output_id}"
             raise ValueError(msg)
 
+        # Widgets parse a str as markup, a Content is final.
+        content: Any = message  # A rich renderable stays one
+        if isinstance(message, Markup):
+            content = Content.from_markup(message)
+        elif isinstance(message, str):
+            content = Content(message)
         widget = self._find(binding)
         if isinstance(widget, VerticalScroll | Container):
-            widget.mount(Label(message))
-        elif isinstance(widget, Label):
-            widget.update(message)
+            widget.mount(Label(content))
+        elif isinstance(widget, Static):
+            widget.update(content)
         else:
             try:
                 widget.update(message)  # type: ignore

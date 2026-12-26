@@ -48,7 +48,7 @@ class CommandInput[TContext](Input, CommandWidgetMixin[TContext]):  # type: igno
         output_id: str = "main-output",
         status_id: str | None = None,
         show_notifications: bool = False,
-        enable_system_commands: bool = True,
+        enable_system_commands: bool = False,
         # Widget parameters
         name: str | None = None,
         id: str | None = None,  # noqa: A002

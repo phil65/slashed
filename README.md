@@ -587,11 +587,35 @@ if __name__ == "__main__":
     app.run()
 ```
 
+Instead of `SlashedApp`, any Textual app can use the `CommandInput` and `CommandTextArea` widgets,
+which come with their own command store (`widget.store`). As with `CommandStore`, the system
+commands (`/exec`, `/run`, `/ps`, `/sysinfo`, `/kill`, `/env`) are off by default; whoever can type
+into the widget can use them. To enable them:
+
+```python
+from slashed.textual_adapter import CommandInput
+
+command_input = CommandInput(output_id="main-output", enable_system_commands=True)
+```
+
 Both integrations support:
 - Command completion
 - Command history
 - Typed context data
 - Rich output formatting
+
+Commands print plain text: brackets in a message are shown as they are. To style output, print
+a `Markup` message, which `DefaultOutputWriter` reads as rich markup and the Textual widgets as
+Textual markup. Escape text from elsewhere in it:
+
+```python
+from rich.markup import escape  # Textual: from textual.markup import escape
+from slashed import CommandContext, Markup
+
+
+async def show(ctx: CommandContext, title: str):
+    await ctx.print(Markup(f"[bold green]{escape(title)}[/]"))
+```
 
 
 ## Command Routing System
@@ -651,6 +675,10 @@ await router.execute("@db query 'SELECT 1'", output)  # DB context: "Running SEL
 with router.temporary_context(db_context):
     await router.execute("query 'SELECT 1'", output)  # No prefix needed
 ```
+
+Without `allowed_commands` a route allows every command, with an empty set none. The allow-list
+also applies while the context of a route is active: other commands, like `help`, then run with
+the global context.
 
 The routing system provides:
 - Route-specific command permissions

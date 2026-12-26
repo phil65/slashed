@@ -162,3 +162,17 @@ async def test_command_input_dropdown_completes_and_executes():
         assert widget.value == ""
         labels = app.query_one("#main-output").query("Label")
         assert any("Available commands" in str(label.render()) for label in labels)
+
+
+@pytest.mark.parametrize("name", ["CommandInput", "CommandTextArea"])
+async def test_command_widgets_enable_system_commands_on_request(name: str):
+    pytest.importorskip("textual")
+    from textual.app import App
+
+    from slashed import textual_adapter
+
+    widget_cls = getattr(textual_adapter, name)
+    async with App[None]().run_test():
+        assert {c.name for c in widget_cls().store.list_commands()} == {"help", "exit"}
+        enabled = widget_cls(enable_system_commands=True)
+        assert {"exec", "run", "env"} <= {c.name for c in enabled.store.list_commands()}

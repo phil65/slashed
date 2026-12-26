@@ -14,9 +14,26 @@ if TYPE_CHECKING:
     from rich.console import Console
 
 
+class Markup(str):
+    """Message whose markup is interpreted, for commands which style their output.
+
+    Output writers show plain strings as they are. Rich based writers read this as rich
+    markup, the Textual one as Textual markup, others print the tags. Escape foreign text
+    in it (`rich.markup.escape` / `textual.markup.escape`).
+
+    Example:
+        ```python
+        await ctx.print(Markup(f"[bold]{escape(title)}[/]"))
+        ```
+    """
+
+    __slots__ = ()
+
+
 class DefaultOutputWriter(OutputWriter):
     """Default output implementation using rich if available.
 
+    Messages are printed as plain text, `Markup` messages as rich markup.
     In a pipe or a file, the lines of a message stay as they are. In a terminal (or with a
     `width`) they are wrapped between words, unless one is longer than a line (a URL).
     """
@@ -25,8 +42,12 @@ class DefaultOutputWriter(OutputWriter):
         """Initialize output writer.
 
         Args:
-            **console_kwargs: Optional kwargs passed to rich.Console constructor
+            **console_kwargs: Optional kwargs passed to rich.Console constructor.
+                `markup=True` interprets markup in every message.
         """
+        console_kwargs.setdefault("markup", False)
+        # Emoji codes (`:bug:`) belong to the markup
+        console_kwargs.setdefault("emoji", console_kwargs["markup"])
         self._has_width = "width" in console_kwargs
         try:
             from rich.console import Console
@@ -54,12 +75,13 @@ class DefaultOutputWriter(OutputWriter):
             return
         isatty = getattr(console.file, "isatty", None)
         wraps = self._has_width or (isatty is not None and isatty())
+        markup = True if isinstance(message, Markup) else None  # None: as the console does
         if wraps or console.is_terminal:  # `FORCE_COLOR` makes a pipe a terminal
             fits = all(cell_len(word) <= console.width for word in message.split())
-            console.print(message, soft_wrap=not (wraps and fits))
+            console.print(message, markup=markup, emoji=markup, soft_wrap=not (wraps and fits))
         else:
             # As a segment: printing a text replaces tabs
-            text = console.render_str(message).plain
+            text = console.render_str(message, markup=markup, emoji=markup).plain
             console.print(Segments([Segment(f"{text}\n")]), soft_wrap=True, end="")
 
 
