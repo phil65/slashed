@@ -227,7 +227,9 @@ Use the **SlashedCommand style** when:
 
 Words are split like a shell does (quotes group words), but an apostrophe after a letter is
 text: `/note don't worry, it's fine`. Positional words fill the
-parameters in order; flags set a parameter by name (keyword-only parameters need them):
+parameters in order; flags set a parameter by name (keyword-only parameters need them).
+A positional-only parameter (before `/` in the signature) cannot be set by a flag.
+With `**kwargs`, a flag of the same name instead supplies a separate keyword argument:
 
 - `--port 9000` or `--port=9000`
 - `--dry-run` sets a `dry_run: bool` parameter to true (dashes in a flag name map to
