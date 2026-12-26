@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from textual.message import Message
 
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from textual.app import App
     from textual.screen import Screen
+    from textual.widget import Widget
     from textual.worker import Worker
     from textual.worker_manager import WorkerManager
 
@@ -55,7 +56,7 @@ class CommandWidgetMixin[TContext]:
         # Create store internally
         self.store = CommandStore(enable_system_commands=enable_system_commands)
         self.store._initialize_sync()
-        self.output_writer = TextualOutputWriter(self.app)
+        self.output_writer = TextualOutputWriter(self.app, cast("Widget", self))
         self.context = self.store.create_context(
             data=context_data, output_writer=self.output_writer
         )
@@ -205,10 +206,18 @@ class CommandWidgetMixin[TContext]:
             self.app.exit(str(e))
         except CommandError as e:
             # Regular command error - just show message
-            await self.context.print(f"Error: {e}")
+            await self._print_error(f"Error: {e}")
         except Exception as e:  # noqa: BLE001
             # Unexpected error
-            await self.context.print(f"Unexpected error: {e}")
+            await self._print_error(f"Unexpected error: {e}")
+
+    async def _print_error(self, message: str) -> None:
+        """Print an error, or show it as a notification if there is no place for output."""
+        try:
+            await self.context.print(message)
+        except Exception:
+            self.logger.exception("Printing %r failed", message)
+            self.app.notify(message, severity="error", markup=False)
 
     def _create_command_task(self, command: str) -> None:
         """Create and store a command execution task."""

@@ -1,10 +1,12 @@
 """Textual suggester adapter for Slashed."""
 
+from contextlib import suppress
 from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from textual.app import App
 from textual.containers import Container, VerticalScroll
+from textual.css.query import NoMatches
 from textual.widgets import Input, Label
 
 from slashed.base import OutputWriter
@@ -16,6 +18,9 @@ from slashed.textual_adapter.suggester import SlashedSuggester
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+
+    from textual.dom import DOMNode
+    from textual.widget import Widget
 
     from slashed.base import BaseCommand
     from slashed.commands import SlashedCommand
@@ -34,8 +39,15 @@ class TextualOutputWriter(OutputWriter):
     - Other widgets: Try update() method
     """
 
-    def __init__(self, app: App[Any]) -> None:
+    def __init__(self, app: App[Any], widget: Widget | None = None) -> None:
+        """Initialize output writer.
+
+        Args:
+            app: App with the bound widgets
+            widget: Look for them on the screen of this widget first
+        """
         self.app = app
+        self._widget = widget
         self._bindings: dict[str, str] = {}
         self._default_binding: str | None = None
 
@@ -63,7 +75,11 @@ class TextualOutputWriter(OutputWriter):
         - For Label widgets: Update content
         - For other widgets: Try update() method
 
+        The widget may be on any open screen: that of the command widget comes first, then
+        the default screen, then the others from the top.
+
         Raises:
+            NoMatches: If the widget is on none of them
             ValueError: If no default binding is configured or binding not found
             TypeError: If widget type is not supported
         """
@@ -78,7 +94,7 @@ class TextualOutputWriter(OutputWriter):
             msg = f"No binding found for output: {output_id}"
             raise ValueError(msg)
 
-        widget = self.app.query_one(binding)
+        widget = self._find(binding)
         if isinstance(widget, VerticalScroll | Container):
             widget.mount(Label(message))
         elif isinstance(widget, Label):
@@ -89,6 +105,15 @@ class TextualOutputWriter(OutputWriter):
             except AttributeError as e:
                 msg = f"Widget {type(widget).__name__} does not support update()"
                 raise TypeError(msg) from e
+
+    def _find(self, query: str) -> Widget:
+        nodes: list[DOMNode] = [self.app, *reversed(self.app.screen_stack)]
+        if self._widget is not None and self._widget.is_attached:
+            nodes.insert(0, self._widget.screen)
+        for node in nodes[:-1]:
+            with suppress(NoMatches):
+                return node.query_one(query)
+        return nodes[-1].query_one(query)
 
 
 class SlashedApp[TContext, TResult](App[TResult]):
