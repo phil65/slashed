@@ -76,6 +76,8 @@ class ShellExecutor:
             return CommandResult(stderr=f"Parse error: {e}", exit_code=1)
         except NotImplementedError as e:  # e.g. `$((1 + 2))`, `case`
             return CommandResult(stderr=f"Syntax not supported: {e}", exit_code=1)
+        except AttributeError, TypeError:  # errors in bashlex, e.g. for `\\` alone
+            return CommandResult(stderr="Parse error: invalid syntax", exit_code=1)
 
         # Before anything runs: `(check) && deploy` must not become `deploy`
         for part in parts:

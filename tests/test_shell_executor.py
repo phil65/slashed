@@ -328,3 +328,13 @@ async def test_exit_ends_the_line(line: str, stdout: str, stderr: str) -> None:
     with pytest.raises(ExitCommandError) as caught:
         await store.execute_shell(line, store.create_context(None))
     assert caught.value.result == CommandResult(stdout=stdout, stderr=stderr)
+
+
+@pytest.mark.parametrize("line", ["\\", "$\\", "echo ` `||echo b"])
+async def test_a_line_the_parser_fails_for(line: str) -> None:
+    store = CommandStore()
+    store.register_command(EchoCommand)
+    result = await store.execute_shell(line, store.create_context(None))
+    assert result.exit_code == 1
+    assert result.stderr
+    assert result.stdout == ""
