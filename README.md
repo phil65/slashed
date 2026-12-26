@@ -525,6 +525,9 @@ print(result.exit_code)
 A command that asks to exit (`/exit`) raises an `ExitCommandError`, like with
 `execute_command`; its `result` has the output of the commands before it.
 
+Nothing is expanded: commands get variables (`$HOME`), command substitutions (`$(cmd)`), `~` and
+`*` as they are typed. Redirections (`> file`) and assignments (`NAME=value`) are ignored.
+
 
 
 ### Textual App
