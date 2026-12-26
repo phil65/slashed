@@ -889,3 +889,95 @@ async def test_a_repeated_flag_fills_a_list() -> None:
     ]
     with pytest.raises(CommandError, match="Cannot convert 'x' to int"):
         await store.execute_command("tag --ids x --ids 2", ctx)
+
+
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        ("probe --a 1", "Missing required arguments"),
+        ("probe 1 --a 2", "Unknown argument: a"),
+    ],
+)
+async def test_positional_only_flags_are_rejected(store, line, message):
+    def probe(a: int, /, b: str = "x"):
+        pytest.fail("Invalid arguments reached the command")
+
+    store.register_command(Command(probe))
+    with pytest.raises(CommandError, match=message):
+        await store.execute_command_with_context(line)
+
+
+async def test_positional_only_name_can_be_a_separate_keyword(store):
+    seen = []
+
+    def probe(a: int, /, **kwargs: str):
+        seen.append((a, kwargs))
+
+    store.register_command(Command(probe))
+    await store.execute_command_with_context("probe 7 --a world")
+    assert seen == [(7, {"a": "world"})]
+
+
+async def test_positional_only_required_is_not_filled_by_keyword(store):
+    def probe(a: int, /, **kwargs: str):
+        pytest.fail("Missing argument reached the command")
+
+    store.register_command(Command(probe))
+    with pytest.raises(CommandError, match="Missing required arguments"):
+        await store.execute_command_with_context("probe --a 7")
+
+
+async def test_positional_only_default_is_not_filled_by_keyword(store):
+    seen = []
+
+    def probe(a: int = 1, /, **kwargs: str):
+        seen.append((a, kwargs))
+
+    store.register_command(Command(probe))
+    await store.execute_command_with_context("probe --a world")
+    assert seen == [(1, {"a": "world"})]
+
+
+async def test_positional_only_keyword_spelling_is_preserved(store):
+    seen = []
+
+    def probe(dry_run: int = 1, /, *, file_name: str = "old", **kwargs: str):
+        seen.append((dry_run, file_name, kwargs))
+
+    store.register_command(Command(probe))
+    await store.execute_command_with_context("probe --dry-run dash --dry_run raw --file-name new")
+    assert seen == [(1, "new", {"dry-run": "dash", "dry_run": "raw"})]
+
+
+async def test_positional_only_context_and_keyword_binding(store):
+    seen = []
+
+    def probe(ctx: CommandContext, a: int, /, **kwargs: str):
+        seen.append((ctx, a, kwargs))
+
+    store.register_command(Command(probe))
+    context = store.create_context(None)
+    await store.execute_command("probe 7 --ctx world --a text", context)
+    assert seen == [(context, 7, {"ctx": "world", "a": "text"})]
+
+
+async def test_positional_only_bool_does_not_make_a_boolean_flag(store):
+    seen = []
+
+    def probe(enabled: bool, /, **kwargs: str):
+        seen.append((enabled, kwargs))
+
+    store.register_command(Command(probe))
+    await store.execute_command_with_context("probe true --enabled value")
+    assert seen == [(True, {"enabled": "value"})]
+
+
+async def test_positional_only_shorthand_does_not_rename_keyword(store):
+    seen = []
+
+    def probe(enabled: Annotated[str, Short("e")], /, **kwargs: str):
+        seen.append((enabled, kwargs))
+
+    store.register_command(Command(probe))
+    await store.execute_command_with_context("probe original -e value --enabled exact")
+    assert seen == [("original", {"e": "value", "enabled": "exact"})]

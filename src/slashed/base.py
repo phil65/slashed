@@ -515,7 +515,7 @@ def bool_flags(func: Callable[..., Any]) -> frozenset[str]:
     `Short` character. `split_args` lets these flags stand alone (`--dry-run`) and
     accepts `--no-dry-run`.
     """
-    hints = _get_resolved_hints(func)
+    hints = _get_flag_hints(func)
     names = {name for name, hint in hints.items() if name != "return" and _is_bool_hint(hint)}
     flags = {key for name in names for key in (name, name.replace("_", "-"))}
     flags.update(char for char, name in _get_shorthand_map(func).items() if name in names)
@@ -670,6 +670,22 @@ def _get_resolved_hints(func: Callable[..., Any]) -> dict[str, Any]:
     return {name: hint for name, hint in hints.items() if name in parameters or name == "return"}
 
 
+def _get_flag_hints(func: Callable[..., Any]) -> dict[str, Any]:
+    """Get hints for flags, excluding positional-only parameters."""
+    hints = _get_resolved_hints(func)
+    try:
+        parameters = inspect.signature(
+            func, annotation_format=annotationlib.Format.FORWARDREF
+        ).parameters
+    except TypeError, NameError, ValueError:
+        return hints
+    return {
+        name: hint
+        for name, hint in hints.items()
+        if name not in parameters or parameters[name].kind != inspect.Parameter.POSITIONAL_ONLY
+    }
+
+
 def _get_shorthand_map(func: Callable[..., Any]) -> dict[str, str]:
     """Extract shorthand -> full_name mapping from Annotated hints.
 
@@ -680,7 +696,7 @@ def _get_shorthand_map(func: Callable[..., Any]) -> dict[str, str]:
         Dict mapping single-char shorthands to full parameter names
     """
     mapping: dict[str, str] = {}
-    hints = _get_resolved_hints(func)
+    hints = _get_flag_hints(func)
 
     for param_name, hint in hints.items():
         if get_origin(hint) is Annotated:
@@ -767,8 +783,14 @@ def parse_args(
         parameters_for_matching = parameters
         call_args = []
 
+    keyword_parameters = {
+        name: p
+        for name, p in parameters_for_matching.items()
+        if p.kind != inspect.Parameter.POSITIONAL_ONLY
+    }
+
     # `--dry-run` names the parameter `dry_run`
-    kwargs = _underscore_kwargs(kwargs, parameters_for_matching)
+    kwargs = _underscore_kwargs(kwargs, keyword_parameters)
 
     # Check for variadic parameters (*args, **kwargs)
     by_kind = {p.kind: name for name, p in parameters_for_matching.items()}
@@ -803,22 +825,29 @@ def parse_args(
     # Check for conflicts - only for pre_var_positional params
     # Args beyond pre_var_positional count go to *args, not to keyword-only params
     num_regular_positional = min(len(args), len(pre_var_positional))
-    positional_param_names = [name for name, _ in pre_var_positional[:num_regular_positional]]
+    positional_param_names = [
+        name
+        for name, _ in pre_var_positional[:num_regular_positional]
+        if name in keyword_parameters
+    ]
     conflicts = set(positional_param_names) & set(kwargs.keys())
     if conflicts:
         msg = f"Arguments provided both positionally and as keywords: {list(conflicts)}"
         raise CommandError(msg)
 
     # Check if required args are provided either as positional or keyword
-    # For pre_var_positional params: can be filled by positional args or kwargs
+    # For pre_var_positional params: only non-positional-only params can use kwargs
     # For post_var_positional params (keyword-only): MUST be provided as kwargs
-    required_pre = [name for name, p in pre_var_positional if p.default == inspect.Parameter.empty]
     required_post = [
         name for name, p in post_var_positional if p.default == inspect.Parameter.empty
     ]
 
     missing_pre = [
-        name for idx, name in enumerate(required_pre) if name not in kwargs and len(args) <= idx
+        name
+        for idx, (name, p) in enumerate(pre_var_positional)
+        if p.default == inspect.Parameter.empty
+        and len(args) <= idx
+        and (name not in keyword_parameters or name not in kwargs)
     ]
     missing_post = [name for name in required_post if name not in kwargs]
     missing = missing_pre + missing_post
@@ -830,7 +859,7 @@ def parse_args(
     # Validate keyword arguments exist in signature (skip if function has **kwargs)
     if var_keyword is None:
         for name in kwargs:
-            if name not in parameters_for_matching:
+            if name not in keyword_parameters:
                 msg = f"Unknown argument: {name}"
                 raise CommandError(msg)
 
@@ -849,7 +878,7 @@ def parse_args(
     # Coerce keyword arguments to their annotated types (unknown ones to that of **kwargs)
     coerced_kwargs: dict[str, Any] = {}
     for name, value in kwargs.items():
-        param_name = name if name in parameters_for_matching else var_keyword
+        param_name = name if name in keyword_parameters else var_keyword
         annotation = type_hints.get(param_name or name, inspect.Parameter.empty)
         coerced_kwargs[name] = _coerce_value(value, annotation, name)
 
