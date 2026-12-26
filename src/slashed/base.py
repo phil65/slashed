@@ -23,8 +23,10 @@ from typing import (
     Annotated,
     Any,
     Literal,
+    NewType,
     Protocol,
     TypeAliasType,
+    TypeVar,
     Union,
     get_args,
     get_origin,
@@ -442,17 +444,35 @@ _COLLECTIONS: dict[Any, _CollectionType] = {
 
 
 def _unwrap_hint(hint: Any) -> Any:
-    """The type itself for `Annotated[...]` and `type` aliases."""
+    """The type itself for `Annotated[...]`, `NewType` and `type` aliases (also `Alias[int]`)."""
     while True:
-        if get_origin(hint) is Annotated:
+        origin = get_origin(hint)
+        if origin is Annotated:
             hint = get_args(hint)[0]
+        elif isinstance(hint, NewType):
+            hint = hint.__supertype__
         elif isinstance(hint, TypeAliasType):
-            # FORWARDREF: the alias may use names that only exist under TYPE_CHECKING
-            hint = annotationlib.call_evaluate_function(
-                hint.evaluate_value, annotationlib.Format.FORWARDREF
-            )
+            hint = _alias_value(hint)
+        elif isinstance(origin, TypeAliasType) and all(
+            isinstance(parameter, TypeVar) for parameter in origin.__type_params__
+        ):
+            types = dict(zip(origin.__type_params__, get_args(hint)))
+            value = _alias_value(origin)
+            if value in types:  # `type Same[T] = T`
+                hint = types[value]
+            elif parameters := getattr(value, "__parameters__", ()):
+                hint = value[tuple(types.get(p, p) for p in parameters)]
+            else:
+                hint = value
         else:
             return hint
+
+
+def _alias_value(alias: TypeAliasType) -> Any:
+    # FORWARDREF: the alias may use names that only exist under TYPE_CHECKING
+    return annotationlib.call_evaluate_function(
+        alias.evaluate_value, annotationlib.Format.FORWARDREF
+    )
 
 
 def _collection_type(hint: Any) -> _CollectionType | None:

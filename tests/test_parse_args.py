@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NewType
 
 import pytest
 
@@ -814,3 +814,49 @@ async def test_context_by_name() -> None:
         store.register_command(Command(func))
         await store.execute_command(f"{func.__name__} x", ctx)
     assert got == [(ctx, "x")] * 5
+
+
+UserId = NewType("UserId", int)
+AdminId = NewType("AdminId", UserId)
+type Maybe[T] = T | None
+type Same[T] = T
+type Either[A, B] = B | list[A]
+type Number[T] = Annotated[Maybe[T], "a note"]
+type Whole[T] = int
+type Many[*Ts] = tuple[*Ts]
+
+
+@pytest.mark.parametrize(
+    ("hint", "expected"),
+    [
+        (UserId, 5),
+        (AdminId, 5),
+        (UserId | None, 5),
+        (Maybe[int], 5),
+        (Maybe[UserId], 5),
+        (Same[int], 5),
+        (Either[float, int], 5),
+        (Number[float], 5.0),
+        (Whole[str], 5),
+        (Maybe, "5"),
+        (Many[int, str], "5"),
+    ],
+)
+def test_new_types_and_generic_aliases(context: CommandContext, hint: Any, expected: Any) -> None:
+    def func(value):
+        pass
+
+    func.__annotations__["value"] = hint
+    (value,), _ = parse_args(func, context, ["5"], {})
+    assert value == expected
+    assert type(value) is type(expected)
+    if expected != "5":
+        with pytest.raises(CommandError):
+            parse_args(func, context, ["x"], {})
+
+
+def test_flags_with_a_new_type_or_a_generic_alias() -> None:
+    def func(a: NewType("Flag", bool) = False, b: Maybe[bool] = None):
+        pass
+
+    assert bool_flags(func) == {"a", "b"}
