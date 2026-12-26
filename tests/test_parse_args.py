@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NewType
 
 import pytest
 
@@ -767,3 +767,125 @@ async def test_double_dash_passes_flag_like_words_and_help_positionally(store: C
     assert result.exit_code == 0
     assert "--hello" in result.stdout
     assert "--there" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "hint", [str, int | None, Annotated[str, Short("c")], Literal["a", "7"], list[str]]
+)
+async def test_context_as_the_name_of_an_argument(hint: Any) -> None:
+    def use(context, namespace: str = "default"):
+        got.append((context, namespace))
+
+    use.__annotations__["context"] = hint
+    got: list[Any] = []
+    command = Command(use)
+    assert command.usage == "<context> [--namespace <value>]"
+    store = CommandStore()
+    store.register_command(command)
+    ctx = store.create_context(None)
+    await store.execute_command("use 7", ctx)
+    await store.execute_command("use --context 7 --namespace x", ctx)
+    value = {int | None: 7, list[str]: ["7"]}.get(hint, "7")
+    assert got == [(value, "default"), (value, "x")]
+
+
+async def test_context_by_name() -> None:
+    type Ctx = CommandContext[Any]
+
+    def plain(ctx, word: str):
+        got.append((ctx, word))
+
+    def loose(context: Any, word: str):
+        got.append((context, word))
+
+    def alias(context: Ctx, word: str):
+        got.append((context, word))
+
+    def union(ctx: CommandContext[int] | CommandContext[str], word: str):
+        got.append((ctx, word))
+
+    def other(ctx: "Unknown", word: str):  # noqa: F821, UP037
+        got.append((ctx, word))
+
+    got: list[Any] = []
+    store = CommandStore()
+    ctx = store.create_context(None)
+    for func in (plain, loose, alias, union, other):
+        store.register_command(Command(func))
+        await store.execute_command(f"{func.__name__} x", ctx)
+    assert got == [(ctx, "x")] * 5
+
+
+UserId = NewType("UserId", int)
+AdminId = NewType("AdminId", UserId)
+type Maybe[T] = T | None
+type Same[T] = T
+type Either[A, B] = B | list[A]
+type Number[T] = Annotated[Maybe[T], "a note"]
+type Whole[T] = int
+type Many[*Ts] = tuple[*Ts]
+
+
+@pytest.mark.parametrize(
+    ("hint", "expected"),
+    [
+        (UserId, 5),
+        (AdminId, 5),
+        (UserId | None, 5),
+        (Maybe[int], 5),
+        (Maybe[UserId], 5),
+        (Same[int], 5),
+        (Either[float, int], 5),
+        (Number[float], 5.0),
+        (Whole[str], 5),
+        (Maybe, "5"),
+        (Many[int, str], "5"),
+    ],
+)
+def test_new_types_and_generic_aliases(context: CommandContext, hint: Any, expected: Any) -> None:
+    def func(value):
+        pass
+
+    func.__annotations__["value"] = hint
+    (value,), _ = parse_args(func, context, ["5"], {})
+    assert value == expected
+    assert type(value) is type(expected)
+    if expected != "5":
+        with pytest.raises(CommandError):
+            parse_args(func, context, ["x"], {})
+
+
+def test_flags_with_a_new_type_or_a_generic_alias() -> None:
+    def func(a: NewType("Flag", bool) = False, b: Maybe[bool] = None):
+        pass
+
+    assert bool_flags(func) == {"a", "b"}
+
+
+async def test_a_repeated_flag_fills_a_list() -> None:
+    async def tag(
+        ctx: CommandContext[Any],
+        *,
+        name: Annotated[list[str], Short("n")] = [],  # noqa: B006
+        ids: set[int] | None = None,
+        either: int | list[int] = 0,
+        level: int = 0,
+        **rest: str,
+    ) -> None:
+        got.append((name, ids, either, level, rest))
+
+    got: list[Any] = []
+    store = CommandStore()
+    store.register_command(Command(tag))
+    ctx = store.create_context(None)
+    await store.execute_command("tag --name a --name=b --name 'c d' --ids 1 --ids 2", ctx)
+    await store.execute_shell("tag -n a -n b --either 1 --either 2", ctx)
+    # One value for the others: the last one
+    await store.execute_command("tag --level 1 --level 2 --either 3 --x a --x b", ctx)
+    assert got == [
+        (["a", "b", "c d"], {1, 2}, 0, 0, {}),
+        (["a", "b"], None, [1, 2], 0, {}),
+        ([], None, 3, 2, {"x": "b"}),
+    ]
+    with pytest.raises(CommandError, match="Cannot convert 'x' to int"):
+        await store.execute_command("tag --ids x --ids 2", ctx)

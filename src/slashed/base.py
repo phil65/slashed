@@ -23,8 +23,10 @@ from typing import (
     Annotated,
     Any,
     Literal,
+    NewType,
     Protocol,
     TypeAliasType,
+    TypeVar,
     Union,
     get_args,
     get_origin,
@@ -32,7 +34,7 @@ from typing import (
 )
 
 from slashed.annotations import Short
-from slashed.completion import CompletionProvider
+from slashed.completion import CompletionProvider, is_apostrophe
 from slashed.events import CommandOutputEvent, handle_event
 from slashed.exceptions import CommandError
 
@@ -420,6 +422,23 @@ def extract_usage_params(func: Callable[..., Any], *, skip_first: bool = False) 
     return usage_params
 
 
+class _RepeatedValue(str):
+    """The last value of an option that is given several times, and all of them in ``words``."""
+
+    __slots__ = ("words",)
+    words: list[str]
+
+
+def _add_option(kwargs: dict[str, str], key: str, value: str) -> None:
+    if key in kwargs:
+        previous = kwargs[key]
+        words = previous.words if isinstance(previous, _RepeatedValue) else [previous]
+        repeated = _RepeatedValue(value)
+        repeated.words = [*words, value]
+        value = repeated
+    kwargs[key] = value
+
+
 _TRUE_WORDS = frozenset({"true", "1", "yes", "on"})
 _FALSE_WORDS = frozenset({"false", "0", "no", "off"})
 
@@ -442,17 +461,35 @@ _COLLECTIONS: dict[Any, _CollectionType] = {
 
 
 def _unwrap_hint(hint: Any) -> Any:
-    """The type itself for `Annotated[...]` and `type` aliases."""
+    """The type itself for `Annotated[...]`, `NewType` and `type` aliases (also `Alias[int]`)."""
     while True:
-        if get_origin(hint) is Annotated:
+        origin = get_origin(hint)
+        if origin is Annotated:
             hint = get_args(hint)[0]
+        elif isinstance(hint, NewType):
+            hint = hint.__supertype__
         elif isinstance(hint, TypeAliasType):
-            # FORWARDREF: the alias may use names that only exist under TYPE_CHECKING
-            hint = annotationlib.call_evaluate_function(
-                hint.evaluate_value, annotationlib.Format.FORWARDREF
-            )
+            hint = _alias_value(hint)
+        elif isinstance(origin, TypeAliasType) and all(
+            isinstance(parameter, TypeVar) for parameter in origin.__type_params__
+        ):
+            types = dict(zip(origin.__type_params__, get_args(hint)))
+            value = _alias_value(origin)
+            if value in types:  # `type Same[T] = T`
+                hint = types[value]
+            elif parameters := getattr(value, "__parameters__", ()):
+                hint = value[tuple(types.get(p, p) for p in parameters)]
+            else:
+                hint = value
         else:
             return hint
+
+
+def _alias_value(alias: TypeAliasType) -> Any:
+    # FORWARDREF: the alias may use names that only exist under TYPE_CHECKING
+    return annotationlib.call_evaluate_function(
+        alias.evaluate_value, annotationlib.Format.FORWARDREF
+    )
 
 
 def _collection_type(hint: Any) -> _CollectionType | None:
@@ -521,7 +558,8 @@ def _coerce_value(value: str, annotation: Any, param_name: str) -> Any:  # noqa:
         item_types = get_args(annotation) or (str,)
         if collection is tuple and len(item_types) > 1 and item_types[1] is not ...:
             return value  # `tuple[int, str]`: one word can't be all of its items
-        return collection([_coerce_value(value, item_types[0], param_name)])
+        words = value.words if isinstance(value, _RepeatedValue) else [value]
+        return collection([_coerce_value(word, item_types[0], param_name) for word in words])
 
     try:
         # Handle basic types (check both type and string annotation for PEP 563 compatibility)
@@ -573,8 +611,10 @@ def _coerce_union(value: str, types: tuple[Any, ...], param_name: str) -> Any:
         CommandError: If it fits none of them
     """
     types = tuple(_unwrap_hint(t) for t in types if t is not type(None))
-    # Every word is a list of one item: only if nothing else takes it (`list[int] | int`)
-    types = tuple(sorted(types, key=lambda t: _collection_type(t) is not None))
+    # Every word is a list of one item: only if nothing else takes it (`list[int] | int`),
+    # or if there are several words
+    several = isinstance(value, _RepeatedValue)
+    types = tuple(sorted(types, key=lambda t: (_collection_type(t) is not None) != several))
     errors: list[CommandError] = []
     for typ in types:
         try:
@@ -839,10 +879,23 @@ def _underscore_kwargs(
     return result
 
 
+def _is_argument_hint(hint: Any) -> bool:
+    """Whether a type hint is for a value from the command line (`str`, `int | None`, ...)."""
+    hint = _unwrap_hint(hint)
+    if get_origin(hint) is Union:
+        return all(_is_argument_hint(t) for t in get_args(hint) if t is not type(None))
+    return (
+        hint in (str, int, float, bool)
+        or get_origin(hint) is Literal
+        or _collection_type(hint) is not None
+    )
+
+
 def _is_context_param(param_name: str, func: Callable[..., Any] | None = None) -> bool:
     """Determine if a parameter is likely a context parameter.
 
-    Uses type hints if available, falls back to name-based detection.
+    Uses type hints if available, falls back to name-based detection: a parameter named
+    `ctx` or `context`, unless its type is that of an argument (`context: str`).
     """
     if func is not None:
         target = func
@@ -860,6 +913,8 @@ def _is_context_param(param_name: str, func: Callable[..., Any] | None = None) -
                     isinstance(origin, type) and issubclass(origin, CommandContext)
                 ):
                     return True
+                if _is_argument_hint(hint):
+                    return False
         except TypeError, AttributeError, NameError:
             # Handle cases where type hints can't be resolved
             pass
@@ -892,15 +947,16 @@ def parse_command(cmd_str: str, *, flags: Collection[str] = ()) -> ParsedCommand
 def split_words(text: str) -> list[str]:
     """Split a command line into words like a POSIX shell (quotes group words).
 
-    A line with an unmatched single quote is split again with single quotes taken
-    literally, so natural-language arguments work: `note don't forget` gives
-    `["note", "don't", "forget"]`. Double quotes still group words then.
+    Apostrophes are text, so natural-language arguments work: `note don't forget` gives
+    `["note", "don't", "forget"]` (see `is_apostrophe`). A line with an unmatched single
+    quote is split again with single quotes taken literally. Double quotes still group
+    words then.
 
     Raises:
         CommandError: If the line can't be split (e.g. an unclosed double quote)
     """
     try:
-        return shlex.split(text)
+        return shlex.split(_escape_apostrophes(text))
     except ValueError as e:
         error = e
     lexer = shlex.shlex(text, posix=True)
@@ -912,6 +968,26 @@ def split_words(text: str) -> list[str]:
     except ValueError:
         msg = f"Invalid command syntax: {error}"
         raise CommandError(msg) from error
+
+
+def _escape_apostrophes(text: str) -> str:
+    result: list[str] = []
+    quote = ""
+    escaped = False
+    for pos, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif is_apostrophe(text, pos, quote):
+            result.append(r"'\''" if quote else r"\'")
+            continue
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif char == quote:
+            quote = ""
+        elif not quote and char in {"'", '"'}:
+            quote = char
+        result.append(char)
+    return "".join(result)
 
 
 def split_args(
@@ -926,7 +1002,8 @@ def split_args(
     short flags (``-x``) from the next word. Boolean flags (``flags``) take the next
     word only if it is a boolean word (``true``, ``no``, ...): ``--force`` alone
     means ``true``, ``--no-force`` means ``false``. A bare ``--`` ends flag parsing
-    and treats all remaining words as positional arguments.
+    and treats all remaining words as positional arguments. If a flag is repeated, the last
+    value counts, but a parameter for a list gets all of them.
 
     Args:
         words: The words after the command name
@@ -949,7 +1026,7 @@ def split_args(
         if is_long and "=" in part:
             # Long-form argument with inline value: --name=value
             key, _, value = part[2:].partition("=")
-            kwargs[key] = value
+            _add_option(kwargs, key, value)
             i += 1
         elif is_long or (part.startswith("-") and len(part) == 2 and part[1].isalpha()):  # noqa: PLR2004
             # --name value / -x value (short flags are stored with their single char key)
@@ -965,7 +1042,7 @@ def split_args(
                 kwargs[negated] = "false"
                 i += 1
             elif i + 1 < len(words):
-                kwargs[key] = words[i + 1]
+                _add_option(kwargs, key, words[i + 1])
                 i += 2
             elif strict:
                 msg = f"Missing value for argument: {part}"

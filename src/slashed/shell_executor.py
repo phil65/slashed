@@ -17,7 +17,7 @@ import bashlex.ast  # type: ignore[import-untyped]
 import bashlex.errors  # type: ignore[import-untyped]
 
 from slashed.base import CommandResult, bool_flags, split_args
-from slashed.exceptions import CommandError
+from slashed.exceptions import CommandError, ExitCommandError
 
 
 if TYPE_CHECKING:
@@ -60,6 +60,10 @@ class ShellExecutor:
 
         Returns:
             Result of the command line execution
+
+        Raises:
+            ExitCommandError: If a command asks to exit. Nothing after it runs; `result`
+                has the output of the commands before it
         """
         # bashlex fails for input without a command
         lines = (line.strip() for line in command_line.split("\n"))
@@ -72,6 +76,8 @@ class ShellExecutor:
             return CommandResult(stderr=f"Parse error: {e}", exit_code=1)
         except NotImplementedError as e:  # e.g. `$((1 + 2))`, `case`
             return CommandResult(stderr=f"Syntax not supported: {e}", exit_code=1)
+        except AttributeError, TypeError:  # errors in bashlex, e.g. for `\\` alone
+            return CommandResult(stderr="Parse error: invalid syntax", exit_code=1)
 
         # Before anything runs: `(check) && deploy` must not become `deploy`
         for part in parts:
@@ -79,12 +85,14 @@ class ShellExecutor:
                 return CommandResult(stderr=error, exit_code=1)
 
         # One part per line; output adds up, the exit code is the last one's
-        results = [await self._execute_node(part, ctx) for part in parts]
-        return CommandResult(
-            stdout="".join(result.stdout for result in results),
-            stderr="".join(result.stderr for result in results),
-            exit_code=results[-1].exit_code,
-        )
+        results: list[CommandResult] = []
+        for part in parts:
+            try:
+                results.append(await self._execute_node(part, ctx))
+            except ExitCommandError as e:
+                e.result = _joined([*results, e.result or CommandResult()])
+                raise
+        return _joined(results)
 
     async def _execute_node(
         self,
@@ -159,6 +167,8 @@ class ShellExecutor:
         try:
             result = await command.execute(ctx, args, kwargs)
             return _normalize_result(result)
+        except ExitCommandError:
+            raise
         except CommandError as e:
             return CommandResult(stderr=str(e), exit_code=1)
         except Exception as e:  # noqa: BLE001
@@ -189,7 +199,11 @@ class ShellExecutor:
         stderr: list[str] = []
         for cmd in commands:
             pipe_ctx = replace(ctx, stdin=current_stdin)
-            result = await self._execute_command(cmd, pipe_ctx)
+            try:
+                result = await self._execute_command(cmd, pipe_ctx)
+            except ExitCommandError as e:
+                e.result = CommandResult(stderr="".join(stderr))
+                raise
             # Each stdout feeds the next stdin; the last one is the pipeline's stdout
             current_stdin = result.stdout
             # stderr is not piped: every stage's errors reach the caller
@@ -219,8 +233,7 @@ class ShellExecutor:
         Returns:
             Combined result with accumulated stdout/stderr
         """
-        accumulated_stdout: list[str] = []
-        accumulated_stderr: list[str] = []
+        results: list[CommandResult] = []
         result = CommandResult()
         pending_operator: str | None = None
 
@@ -240,25 +253,25 @@ class ShellExecutor:
                 # For ";" or None, always execute
 
                 if should_execute:
-                    if part.kind == "command":
-                        result = await self._execute_command(part, ctx)
-                    else:
-                        result = await self._execute_pipeline(part, ctx)
-
-                    # Accumulate output
-                    if result.stdout:
-                        accumulated_stdout.append(result.stdout)
-                    if result.stderr:
-                        accumulated_stderr.append(result.stderr)
+                    try:
+                        result = await self._execute_node(part, ctx)
+                    except ExitCommandError as e:
+                        e.result = _joined([*results, e.result or CommandResult()])
+                        raise
+                    results.append(result)
 
                 pending_operator = None
 
-        # Return combined result
-        return CommandResult(
-            stdout="".join(accumulated_stdout),
-            stderr="".join(accumulated_stderr),
-            exit_code=result.exit_code,  # Exit code of last executed command
-        )
+        return _joined(results)
+
+
+def _joined(results: list[CommandResult]) -> CommandResult:
+    """The output of all commands, with the exit code of the last executed one."""
+    return CommandResult(
+        stdout="".join(result.stdout for result in results),
+        stderr="".join(result.stderr for result in results),
+        exit_code=results[-1].exit_code if results else 0,
+    )
 
 
 def _unsupported(node: bashlex.ast.node) -> str | None:

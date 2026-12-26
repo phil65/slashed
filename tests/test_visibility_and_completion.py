@@ -249,3 +249,37 @@ async def test_suggester_and_path_completer_preserve_relative_and_tilde_paths(
     assert await suggester.get_suggestion("/open src/ma") == "/open src/main.py"
     assert await suggester.get_suggestion("/open ./READ") == "/open ./README.md"
     assert await suggester.get_suggestion("/open ~/not") == "/open ~/notes.txt"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "lines"),
+    [
+        ("/gr", "", ["/greet", "/group"]),
+        ("  /gr", "", ["  /greet", "  /group"]),
+        # The cursor is inside of the name: the rest of it isn't repeated
+        ("/gre", "et", ["/greet"]),
+        ("/gr", "t", ["/greet", "/groupt"]),
+        ("/", "greet x", ["/greet x", "/groupgreet x"]),
+        ("/gr", "eet Red", ["/greet Red", "/groupeet Red"]),
+        ("/greet ", "Red", ["/greet GreenRed", "/greet RedRed"]),
+        ("", "/greet", []),
+        ("/nope ", "", []),
+    ],
+)
+async def test_prompt_toolkit_completes_at_the_cursor(
+    before: str, after: str, lines: list[str]
+) -> None:
+    from slashed.prompt_toolkit_completer import PromptToolkitCompleter
+
+    store = CommandStore()
+    colors = ChoiceCompleter(["Red", "Green"])
+    store.register_command(Command(lambda x: None, name="greet", completer=colors))
+    store.register_command(Command(lambda x: None, name="group"))
+    document = Document(before + after, len(before))
+    completions = PromptToolkitCompleter(store).get_completions_async(document, None)
+    result = []
+    async for item in completions:
+        kept = before[: len(before) + item.start_position]
+        assert -item.start_position <= len(before)
+        result.append(kept + item.text + after)
+    assert sorted(result) == lines

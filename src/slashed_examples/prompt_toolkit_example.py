@@ -7,6 +7,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.patch_stdout import patch_stdout
 
+from slashed.exceptions import ExitCommandError
 from slashed.output import DefaultOutputWriter
 from slashed.prompt_toolkit_completer import PromptToolkitCompleter
 from slashed.store import CommandStore
@@ -59,7 +60,7 @@ async def main() -> None:
                 else:
                     print(f"Echo: {text}")
 
-            except EOFError:  # Ctrl+D
+            except EOFError, ExitCommandError:  # Ctrl+D, /exit
                 break
             except KeyboardInterrupt:  # Ctrl+C
                 continue

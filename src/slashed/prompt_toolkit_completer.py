@@ -1,5 +1,6 @@
 """Command completion system."""
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from prompt_toolkit.completion import Completer, Completion
@@ -55,7 +56,7 @@ class PromptToolkitCompleter[TContextData = Any](Completer):
         self, document: Document, complete_event: Any
     ) -> AsyncGenerator[Completion]:
         """Get completions for the current context."""
-        text = document.text.lstrip()
+        text = document.text_before_cursor.lstrip()
 
         if not text.startswith("/"):
             return
@@ -65,9 +66,10 @@ class PromptToolkitCompleter[TContextData = Any](Completer):
         )
 
         try:
-            # If we have a command, use its completer
-            if " " in text:  # Has arguments
-                cmd_name = text.split()[0][1:]  # Remove slash
+            # If the cursor is behind the command name, use the command's completer
+            word = text[1:]  # Remove slash
+            if any(char.isspace() for char in word):
+                cmd_name = text.split()[0][1:]
                 if (command := self._store.get_command(cmd_name)) and (
                     completer := command.get_completer()
                 ):
@@ -80,15 +82,18 @@ class PromptToolkitCompleter[TContextData = Any](Completer):
                             display=item.text,
                             display_meta=get_first_line(item.metadata),
                         )
-                    return
+                return
 
-            # Otherwise complete command names
-            word = text[1:]  # Remove slash
+            # Otherwise complete command names. The rest of the name, behind the cursor,
+            # stays in the line
+            rest = re.split(r"\s", document.text_after_cursor, maxsplit=1)[0]
             for cmd in self._store.list_commands(ctx=self._context):
                 if cmd.name.startswith(word):
+                    has_rest = rest and cmd.name[len(word) :].endswith(rest)
                     yield Completion(
-                        cmd.name,
+                        cmd.name.removesuffix(rest) if has_rest else cmd.name,
                         start_position=-len(word),
+                        display=cmd.name,
                         display_meta=get_first_line(cmd.description),
                     )
 

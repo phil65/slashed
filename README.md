@@ -225,7 +225,8 @@ Use the **SlashedCommand style** when:
 
 ### Arguments
 
-Words are split like a shell does (quotes group words). Positional words fill the
+Words are split like a shell does (quotes group words), but an apostrophe after a letter is
+text: `/note don't worry, it's fine`. Positional words fill the
 parameters in order; flags set a parameter by name (keyword-only parameters need them):
 
 - `--port 9000` or `--port=9000`
@@ -238,7 +239,8 @@ parameters in order; flags set a parameter by name (keyword-only parameters need
 Values are converted to the annotated `int`, `float` or `bool` (`true`, `1`, `yes`, `on`
 are true, `false`, `0`, `no`, `off` false, anything else is an error). For a union like
 `int | str`, the first type which fits is used. A `Literal` only takes its choices, and a
-`list`, `tuple` or `set` gets the value as its only item. `/cmd --help`
+`list`, `tuple` or `set` gets the value as its only item, or those of a repeated flag
+(`--tag a --tag b`). For other types, the last one of a repeated flag counts. `/cmd --help`
 shows the command's help unless the command has a `help` parameter itself.
 
 ### Alternative Registration Methods
@@ -519,6 +521,12 @@ ctx = store.create_context(data=AppState())
 result = await store.execute_shell("greet Alice && greet Bob", ctx)
 print(result.exit_code)
 ```
+
+A command that asks to exit (`/exit`) raises an `ExitCommandError`, like with
+`execute_command`; its `result` has the output of the commands before it.
+
+Nothing is expanded: commands get variables (`$HOME`), command substitutions (`$(cmd)`), `~` and
+`*` as they are typed. Redirections (`> file`) and assignments (`NAME=value`) are ignored.
 
 
 

@@ -500,6 +500,10 @@ class CommandStore:
         Returns:
             CommandResult with stdout, stderr, and exit_code
 
+        Raises:
+            ExitCommandError: If a command asks to exit (`/exit`), like `execute_command`.
+                Nothing after it runs; `result` has the output of the commands before it
+
         Example:
             ```python
             result = await store.execute_shell(

@@ -15,7 +15,11 @@ if TYPE_CHECKING:
 
 
 class DefaultOutputWriter(OutputWriter):
-    """Default output implementation using rich if available."""
+    """Default output implementation using rich if available.
+
+    In a pipe or a file, the lines of a message stay as they are. In a terminal (or with a
+    `width`) they are wrapped between words, unless one is longer than a line (a URL).
+    """
 
     def __init__(self, **console_kwargs: Any) -> None:
         """Initialize output writer.
@@ -23,6 +27,7 @@ class DefaultOutputWriter(OutputWriter):
         Args:
             **console_kwargs: Optional kwargs passed to rich.Console constructor
         """
+        self._has_width = "width" in console_kwargs
         try:
             from rich.console import Console
 
@@ -36,9 +41,26 @@ class DefaultOutputWriter(OutputWriter):
         Uses rich.Console if available, else regular print().
         """
         if self._console is not None:
-            self._console.print(message)
+            self._print(self._console, message)
         else:
             print(message, file=sys.stdout)
+
+    def _print(self, console: Console, message: str) -> None:
+        from rich.cells import cell_len
+        from rich.segment import Segment, Segments
+
+        if not isinstance(message, str):  # A rich renderable, which needs the width
+            console.print(message)
+            return
+        isatty = getattr(console.file, "isatty", None)
+        wraps = self._has_width or (isatty is not None and isatty())
+        if wraps or console.is_terminal:  # `FORCE_COLOR` makes a pipe a terminal
+            fits = all(cell_len(word) <= console.width for word in message.split())
+            console.print(message, soft_wrap=not (wraps and fits))
+        else:
+            # As a segment: printing a text replaces tabs
+            text = console.render_str(message).plain
+            console.print(Segments([Segment(f"{text}\n")]), soft_wrap=True, end="")
 
 
 class QueueOutputWriter(DefaultOutputWriter):
