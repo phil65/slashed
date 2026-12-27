@@ -1,11 +1,17 @@
 """`CommandStore.execute_command_auto`."""
 
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from functools import partial
+from typing import TYPE_CHECKING, Annotated, Any, TypedDict
 
 import pytest
 
-from slashed import Command, CommandContext, CommandError, CommandStore
+from slashed import Command, CommandContext, CommandError, CommandStore, SlashedCommand
+from slashed.context import ContextRegistry
+
+
+if TYPE_CHECKING:
+    from slashed.events import CommandExecutedEvent  # never imported at runtime
 
 
 @dataclass
@@ -112,3 +118,80 @@ async def test_generic_context_types(func: Any):
         await store.execute_command_auto("show")
     store.register_context({"env": "dev"})
     assert await store.execute_command_auto("show") == {"env": "dev"}
+
+
+async def _partial_target(ctx: CommandContext[Database], limit: int) -> str:
+    return f"{ctx.get_data().name}:{limit}"
+
+
+async def _positional_partial_target(prefix: str, ctx: CommandContext[Database]) -> str:
+    return f"{prefix}:{ctx.get_data().name}"
+
+
+class _CallableCmd:
+    async def __call__(self, ctx: CommandContext[Database]) -> str:
+        return ctx.get_data().name
+
+
+async def _non_ctx_name(context: CommandContext[Database]) -> str:
+    return context.get_data().name
+
+
+async def _tc_sibling_unquoted(
+    ctx: CommandContext[Database],
+    extra: CommandExecutedEvent | None = None,
+) -> str:
+    return ctx.get_data().name
+
+
+async def _tc_sibling_quoted(
+    ctx: CommandContext[Database],
+    extra: "CommandExecutedEvent | None" = None,  # noqa: UP037
+) -> str:
+    return ctx.get_data().name
+
+
+async def _annotated_ctx(context: Annotated[CommandContext[Database], "meta"]) -> str:
+    return context.get_data().name
+
+
+class _SlashedNonCtxName(SlashedCommand):
+    name = "slashed-non-ctx"
+
+    async def execute_command(
+        self,
+        context: CommandContext[Database],
+        extra: CommandExecutedEvent | None = None,
+    ) -> str:
+        return context.get_data().name
+
+
+async def test_execute_auto_partial_callable_non_ctx_and_type_checking():
+    store = CommandStore()
+    store.register_context(Database(name="pg"))
+    store.register_command(Command(partial(_partial_target, limit=5), name="p"))
+    store.register_command(Command(partial(_positional_partial_target, "pre"), name="pp"))
+    store.register_command(Command(_CallableCmd(), name="c"))
+    store.register_command(Command(partial(_CallableCmd()), name="pc"))
+    store.register_command(Command(_non_ctx_name, name="n"))
+    store.register_command(Command(_tc_sibling_unquoted, name="tu"))
+    store.register_command(Command(_tc_sibling_quoted, name="tq"))
+    store.register_command(Command(_annotated_ctx, name="a"))
+    store.register_command(_SlashedNonCtxName())
+
+    assert await store.execute_command_auto("p") == "pg:5"
+    assert await store.execute_command_auto("pp") == "pre:pg"
+    assert await store.execute_command_auto("c") == "pg"
+    assert await store.execute_command_auto("pc") == "pg"
+    assert await store.execute_command_auto("n") == "pg"
+    assert await store.execute_command_auto("tu") == "pg"
+    assert await store.execute_command_auto("tq") == "pg"
+    assert await store.execute_command_auto("a") == "pg"
+    assert await store.execute_command_auto("slashed-non-ctx") == "pg"
+
+
+def test_match_command_skips_partial_bound_ctx():
+    registry = ContextRegistry()
+    registry.register(Database(name="pg"))
+    prebound = partial(_partial_target, ctx=None, limit=1)
+    assert registry.match_command(Command(prebound, name="bound")) is None

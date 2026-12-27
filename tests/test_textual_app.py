@@ -131,3 +131,58 @@ async def test_dropdown_stays_closed_after_accepting_completion(
         await pilot.pause()
         assert widget.get_first_line() == "/log inf"
         assert widget._showing_dropdown
+
+
+async def test_slashed_app_custom_command_input_id_and_ignores_other_inputs():
+    seen: list[str] = []
+    ran: list[str] = []
+
+    def ping(word: str) -> None:
+        ran.append(word)
+
+    class _MultiInputApp(SlashedApp[None, None]):
+        def compose(self) -> ComposeResult:
+            yield Input(id="custom-input")
+            yield Input(id="search")
+            yield Input()
+
+        @SlashedApp.command_input("custom-input")
+        async def handle_custom(self, value: str) -> None:
+            seen.append(value)
+
+    app = _MultiInputApp(commands=[Command(ping)])
+    async with app.run_test() as pilot:
+        # Custom registered input executes slash commands and clears itself
+        custom = app.query_one("#custom-input", Input)
+        custom.focus()
+        custom.value = "/ping ok"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert ran == ["ok"]
+        assert custom.value == ""
+
+        # Custom registered input routes plain text to its handler and clears itself
+        custom.value = "hello"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert seen == ["hello"]
+        assert custom.value == ""
+
+        # Unregistered input is ignored (even with leading '/') and keeps its value
+        search = app.query_one("#search", Input)
+        search.focus()
+        search.value = "/ping nope"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert ran == ["ok"]
+        assert seen == ["hello"]
+        assert search.value == "/ping nope"
+
+        # Input without an id is also ignored without raising
+        unnamed = next(w for w in app.query(Input) if w.id is None)
+        unnamed.focus()
+        unnamed.value = "/ping anon"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert ran == ["ok"]
+        assert unnamed.value == "/ping anon"

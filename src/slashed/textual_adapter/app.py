@@ -239,10 +239,16 @@ class SlashedApp[TContext, TResult](App[TResult]):
 
         return decorator
 
-    async def on_input_submitted(self) -> None:
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
         """Handle input submission."""
-        input_widget = self.query_one("#command-input", Input)
-        value = input_widget.value
+        input_widget = event.input
+        handlers = self._command_handlers.get(self.__class__.__name__, {})
+        if input_widget.id is None or (
+            input_widget.id not in handlers and input_widget.id != "command-input"
+        ):
+            return
+
+        value = event.value
 
         if value.startswith("/"):
             # In a worker: the app handles no other message until this method returns
@@ -251,9 +257,7 @@ class SlashedApp[TContext, TResult](App[TResult]):
             return
 
         # For non-command input, call handler only if registered
-        handlers = self._command_handlers.get(self.__class__.__name__, {})
-        if input_widget.id in handlers:
-            handler_name = handlers[input_widget.id]
+        if handler_name := handlers.get(input_widget.id):
             handler = getattr(self, handler_name)
             input_widget.value = ""
             self.run_worker(partial(self._handle_text, handler, value), group="slashed-command")
