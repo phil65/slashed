@@ -1,6 +1,9 @@
 """Context management for command system."""
 
+import annotationlib
 from dataclasses import dataclass
+from functools import partial
+import inspect
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -9,18 +12,15 @@ from typing import (
     Union,
     get_args,
     get_origin,
-    get_type_hints,
     is_typeddict,
 )
 
-from slashed.base import Command, CommandContext
-from slashed.commands import SlashedCommand
+from slashed.base import CommandContext, _get_resolved_hints, _unwrap_hint
 from slashed.log import get_logger
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from types import UnionType
 
     from slashed.base import BaseCommand
 
@@ -148,9 +148,10 @@ class ContextRegistry:
 
     def _extract_context_type(
         self,
-        type_hint: type | UnionType,
-    ) -> type | None:
+        type_hint: Any,
+    ) -> Any:
         """Extract the required context type from a type hint."""
+        type_hint = _unwrap_hint(type_hint)
         logger.debug("Extracting type from hint: %r", type_hint)
 
         # Direct CommandContext[T]
@@ -160,7 +161,7 @@ class ContextRegistry:
                 args = get_args(type_hint)
                 logger.debug("CommandContext args: %r", args)
                 if args:
-                    return args[0]  # type: ignore[no-any-return]
+                    return args[0]
 
         # Union types
         origin = get_origin(type_hint)
@@ -176,36 +177,22 @@ class ContextRegistry:
         return None
 
     def _get_context_types(self, command: BaseCommand) -> list[Any]:
-        """Get the context types the `ctx` parameter of a command accepts."""
-        # Inspect the user-defined callable: the generic `execute` of SlashedCommand
-        # and Command only carries `CommandContext[Any]`.
-        if isinstance(command, SlashedCommand):
-            target: Any = command.execute_command
-        elif isinstance(command, Command):
-            target = command._execute_func
-        else:
-            target = command.execute
-        try:
-            params = get_type_hints(target)
-        except NameError, TypeError:
-            logger.debug("Could not resolve type hints for command %s", command.name)
+        """Get the context types the context parameter of a command accepts."""
+        ctx_param = _get_context_param_hint(command.get_callable())
+        if ctx_param is None:
+            logger.debug("Command %s has no typed context parameter", command.name)
             return []
 
-        if "ctx" not in params:
-            logger.debug("Command %s has no ctx parameter", command.name)
-            return []
-
-        # Extract required context type from type hint
-        ctx_param = params["ctx"]
         # Try to extract all possible types (for unions)
-        possible_types = []
-        if required_type := self._extract_context_type(ctx_param):
-            possible_types.append(required_type)
         if (origin := get_origin(ctx_param)) and origin is Union:
-            for arg in get_args(ctx_param):
-                if typ := self._extract_context_type(arg):
-                    possible_types.append(typ)  # noqa: PERF401
-        return possible_types
+            return [
+                typ
+                for arg in get_args(ctx_param)
+                if (typ := self._extract_context_type(arg)) is not None
+            ]
+        if (required_type := self._extract_context_type(ctx_param)) is not None:
+            return [required_type]
+        return []
 
     def accepts_any(self, command: BaseCommand) -> bool:
         """Whether a command takes `CommandContext[Any]`, so that every context fits."""
@@ -239,6 +226,33 @@ class ContextRegistry:
             )
 
         return None
+
+
+def _get_context_param_hint(target: Any) -> Any:
+    """Resolve and unwrap the type hint of a callable's first parameter, if any."""
+    params = _get_resolved_hints(target)
+    if not params:
+        return None
+
+    try:
+        sig = inspect.signature(target, annotation_format=annotationlib.Format.FORWARDREF)
+    except TypeError, ValueError, NameError:
+        return None
+
+    param_names = list(sig.parameters)
+    if param_names and param_names[0] == "self" and not inspect.ismethod(target):
+        param_names = param_names[1:]
+    if not param_names:
+        return None
+
+    ctx_name = param_names[0]
+    curr: Any = target
+    while isinstance(curr, partial):
+        if ctx_name in curr.keywords:
+            return None
+        curr = curr.func
+
+    return _unwrap_hint(params[ctx_name]) if ctx_name in params else None
 
 
 def _is_instance(data: object, typ: Any) -> bool:
