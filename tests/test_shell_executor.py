@@ -330,6 +330,45 @@ async def test_exit_ends_the_line(line: str, stdout: str, stderr: str) -> None:
     assert caught.value.result == CommandResult(stdout=stdout, stderr=stderr)
 
 
+@pytest.mark.parametrize(
+    ("line", "stdout", "ignored"),
+    [
+        ("echo a > out.txt", "a\n", [">out.txt"]),
+        ("echo a >> out.txt", "a\n", [">>out.txt"]),
+        ("echo a 2>/dev/null", "a\n", ["2>/dev/null"]),
+        ("echo a 2>&1", "a\n", ["2>&1"]),
+        ("echo a > out.txt 2>&1", "a\n", [">out.txt", "2>&1"]),
+        ("echo a 2>&1 | cat", "a\n", ["2>&1"]),
+        ("> out.txt", "", [">out.txt"]),
+        ("echo a || echo b > out.txt", "a\n", []),
+        ("echo 'a > b'", "a > b\n", []),
+    ],
+)
+async def test_redirections_are_ignored_with_a_warning(
+    store: CommandStore, line: str, stdout: str, ignored: list[str]
+) -> None:
+    result = await store.execute_shell(line, store.create_context(None))
+    stderr = "".join(f"Warning: redirection ignored: {text}\n" for text in ignored)
+    assert result == CommandResult(stdout=stdout, stderr=stderr)
+
+
+async def test_redirection_warning_keeps_the_error(store: CommandStore) -> None:
+    result = await store.execute_shell("nope 2>&1", store.create_context(None))
+    assert result.exit_code == 127  # noqa: PLR2004
+    assert result.stderr == "Warning: redirection ignored: 2>&1\nUnknown command: nope"
+
+
+@pytest.mark.parametrize("line", ["exit 2>&1", "echo a | exit 2>&1"])
+async def test_redirection_warning_survives_an_exit(line: str) -> None:
+    store = CommandStore()
+    store.register_builtin_commands()
+    store.register_command(EchoCommand)
+    with pytest.raises(ExitCommandError) as caught:
+        await store.execute_shell(line, store.create_context(None))
+    expected = CommandResult(stderr="Warning: redirection ignored: 2>&1\n")
+    assert caught.value.result == expected
+
+
 @pytest.mark.parametrize("line", ["\\", "$\\", "echo ` `||echo b"])
 async def test_a_line_the_parser_fails_for(line: str) -> None:
     store = CommandStore()

@@ -125,6 +125,8 @@ class ShellExecutor:
     ) -> CommandResult:
         """Execute a simple command node.
 
+        Redirections are not applied: each one adds a warning to stderr.
+
         Args:
             node: Command AST node
             ctx: Command context
@@ -132,21 +134,39 @@ class ShellExecutor:
         Returns:
             Result of command execution
         """
-        # Extract words from the command (skip redirections, assignments for now)
+        # Extract words from the command (skip assignments for now)
         words: list[str] = []
+        warnings = ""
         for part in node.parts:  # ty: ignore[missing-attribute]
             if part.kind == "word":
                 words.append(part.word)
             elif part.kind == "redirect":
-                # TODO: Handle redirections
-                pass
+                warnings += _redirect_warning(part)
             elif part.kind == "assignment":
                 # TODO: Handle assignments
                 pass
 
         if not words:
-            return CommandResult()
+            return CommandResult(stderr=warnings)
 
+        try:
+            result = await self._run_command(words, ctx)
+        except ExitCommandError as e:
+            if warnings:
+                e.result = _joined([CommandResult(stderr=warnings), e.result or CommandResult()])
+            raise
+        return replace(result, stderr=warnings + result.stderr) if warnings else result
+
+    async def _run_command(self, words: list[str], ctx: CommandContext[Any]) -> CommandResult:
+        """Run a command from its name and arguments.
+
+        Args:
+            words: Command name, followed by its arguments
+            ctx: Command context
+
+        Returns:
+            Result of command execution
+        """
         cmd_name = words[0]
         raw_args = words[1:]
         # Get the command
@@ -202,6 +222,8 @@ class ShellExecutor:
             try:
                 result = await self._execute_command(cmd, pipe_ctx)
             except ExitCommandError as e:
+                if e.result:
+                    stderr.append(e.result.stderr)
                 e.result = CommandResult(stderr="".join(stderr))
                 raise
             # Each stdout feeds the next stdin; the last one is the pipeline's stdout
@@ -272,6 +294,14 @@ def _joined(results: list[CommandResult]) -> CommandResult:
         stderr="".join(result.stderr for result in results),
         exit_code=results[-1].exit_code if results else 0,
     )
+
+
+def _redirect_warning(node: Any) -> str:
+    """Warning for a redirection, which is not applied."""
+    source = "" if node.input is None else node.input
+    # The target is a word node, or a plain value for `2>&1` and `>&-`
+    target = getattr(node.output, "word", node.output)
+    return f"Warning: redirection ignored: {source}{node.type}{target}\n"
 
 
 def _unsupported(node: bashlex.ast.node) -> str | None:
