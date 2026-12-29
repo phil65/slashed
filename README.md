@@ -528,7 +528,8 @@ A command that asks to exit (`/exit`) raises an `ExitCommandError`, like with
 `execute_command`; its `result` has the output of the commands before it.
 
 Nothing is expanded: commands get variables (`$HOME`), command substitutions (`$(cmd)`), `~` and
-`*` as they are typed. Redirections (`> file`) and assignments (`NAME=value`) are ignored.
+`*` as they are typed. Assignments (`NAME=value`) are ignored. Redirections (`> file`,
+`2>&1`) are not applied either: the command runs, with a warning in the `stderr` of the result.
 
 
 
