@@ -5,6 +5,8 @@ import pytest
 from slashed import (
     Command,
     CommandContext,
+    CommandError,
+    CommandExecutedEvent,
     CommandResult,
     CommandStore,
     ExitCommandError,
@@ -338,3 +340,52 @@ async def test_a_line_the_parser_fails_for(line: str) -> None:
     assert result.exit_code == 1
     assert result.stderr
     assert result.stdout == ""
+
+
+async def test_shell_records_history_and_emits_events_per_stage(store: CommandStore) -> None:
+    """execute_shell records the line in history and emits one event per executed stage."""
+    events: list[CommandExecutedEvent] = []
+    store.command_executed.connect(events.append)
+    ctx = store.create_context(None)
+
+    line = "echo hello | cat && false && echo skipped"
+    result = await store.execute_shell(line, ctx)
+
+    assert result.exit_code == 1
+    assert store.get_history() == [line]
+    assert [e.command for e in events] == ["echo hello", "cat", "false"]
+    assert all(e.success is True for e in events)
+
+    # Empty / comment-only lines don't pollute history
+    await store.execute_shell("# just a comment", ctx)
+    assert store.get_history() == [line]
+
+
+async def test_shell_unknown_command_emits_failure_event(store: CommandStore) -> None:
+    """Unknown commands in execute_shell emit a failure event and keep exit code 127."""
+    events: list[CommandExecutedEvent] = []
+    store.command_executed.connect(events.append)
+    ctx = store.create_context(None)
+
+    result = await store.execute_shell("nope", ctx)
+
+    assert result.exit_code == 127  # noqa: PLR2004
+    assert len(events) == 1
+    assert events[0].command == "nope"
+    assert events[0].success is False
+    assert isinstance(events[0].error, CommandError)
+
+
+async def test_shell_handles_help_flag(store: CommandStore) -> None:
+    """--help in execute_shell prints command help instead of running the command."""
+    output: list[str] = []
+    events: list[CommandExecutedEvent] = []
+    store.command_executed.connect(events.append)
+    ctx = store.create_context(None, output_writer=output.append)
+
+    result = await store.execute_shell("echo --help", ctx)
+
+    assert result == CommandResult()
+    assert any("Command: /echo" in msg for msg in output)
+    assert [e.command for e in events] == ["echo --help"]
+    assert events[0].success is True

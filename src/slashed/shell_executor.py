@@ -10,13 +10,14 @@ Uses bashlex for parsing the command line into an AST.
 """
 
 from dataclasses import replace
+import shlex
 from typing import TYPE_CHECKING, Any
 
 import bashlex  # type: ignore[import-untyped]
 import bashlex.ast  # type: ignore[import-untyped]
 import bashlex.errors  # type: ignore[import-untyped]
 
-from slashed.base import CommandResult, bool_flags, split_args
+from slashed.base import CommandResult
 from slashed.exceptions import CommandError, ExitCommandError
 
 
@@ -69,6 +70,8 @@ class ShellExecutor:
         lines = (line.strip() for line in command_line.split("\n"))
         if all(not line or line.startswith("#") for line in lines):
             return CommandResult()
+
+        self.store.add_to_history(command_line)
 
         try:
             parts = bashlex.parse(command_line)
@@ -147,32 +150,15 @@ class ShellExecutor:
         if not words:
             return CommandResult()
 
-        cmd_name = words[0]
-        raw_args = words[1:]
-        # Get the command
-        command = self.store.get_command(cmd_name)
-        if not command:
-            stderr = f"Unknown command: {cmd_name}"
-            return CommandResult(stderr=stderr, exit_code=127)  # std "command not found" exit code
-        # bashlex already did the shell parsing, now we just need to
-        # separate --flag value pairs from positional arguments
-        if command.raw_args:
-            args, kwargs = list(raw_args), {}
-        else:
-            flags = bool_flags(command.get_callable())
-            parsed = split_args(raw_args, strict=False, flags=flags)
-            args, kwargs = parsed.args, parsed.kwargs
-
-        # Execute with stdin from context
+        stage_str = shlex.join(words)
         try:
-            result = await command.execute(ctx, args, kwargs)
+            result = await self.store._execute_words(stage_str, words, ctx, strict=False)
             return _normalize_result(result)
         except ExitCommandError:
             raise
         except CommandError as e:
-            return CommandResult(stderr=str(e), exit_code=1)
-        except Exception as e:  # noqa: BLE001
-            return CommandResult(stderr=f"Error: {e}", exit_code=1)
+            code = 127 if self.store.get_command(words[0]) is None else 1
+            return CommandResult(stderr=str(e), exit_code=code)
 
     async def _execute_pipeline(
         self,
