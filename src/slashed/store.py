@@ -16,10 +16,8 @@ from slashed.base import (
     Command,
     CommandContext,
     ExecuteFunc,
-    ParsedCommand,
-    ParsedCommandArgs,
     bool_flags,
-    parse_command,
+    split_args,
     split_words,
 )
 from slashed.builtin import get_system_commands
@@ -402,6 +400,21 @@ class CommandStore:
         self.add_to_history(command_str)
         try:
             words = split_words(command_str)
+        except CommandError as e:
+            await self._emit_executed(command_str, ctx, error=e)
+            raise
+        return await self._execute_words(command_str, words, ctx)
+
+    async def _execute_words[TContextData](
+        self,
+        command_str: str,
+        words: list[str],
+        ctx: CommandContext[TContextData],
+        *,
+        strict: bool = True,
+    ) -> Any:
+        """Execute a pre-tokenized command, handling help and execution events."""
+        try:
             if not words:
                 msg = "Empty command"
                 raise CommandError(msg)  # noqa: TRY301
@@ -419,14 +432,17 @@ class CommandStore:
                 await ctx.print(_format_help(command))
             else:
                 if command.raw_args:
-                    parsed = ParsedCommand(words[0], ParsedCommandArgs(args=words[1:], kwargs={}))
+                    args, kwargs = list(arg_words), {}
                 else:
-                    parsed = parse_command(command_str, flags=bool_flags(command.get_callable()))
+                    parsed = split_args(
+                        arg_words, strict=strict, flags=bool_flags(command.get_callable())
+                    )
+                    args, kwargs = parsed.args, parsed.kwargs
 
                 msg = "Executing command: %s (args=%s, kwargs=%s)"
-                logger.debug(msg, parsed.name, parsed.args.args, parsed.args.kwargs)
+                logger.debug(msg, words[0], args, kwargs)
                 # Execute it with all args, letting command handle help if it wants to
-                result = await command.execute(ctx, parsed.args.args, parsed.args.kwargs)
+                result = await command.execute(ctx, args, kwargs)
         except CommandError as e:
             await self._emit_executed(command_str, ctx, error=e)
             raise
